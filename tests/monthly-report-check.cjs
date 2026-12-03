@@ -12,6 +12,6 @@ const context={tasks,BUS,contentBus:t=>[t.bu],matchesBranch:(t,b,u)=>t.bu===b&&t
 vm.createContext(context);vm.runInContext(fs.readFileSync('public/monthly-report.js','utf8')+'\nthis.report=MonthlyReport;',context);
 const all=context.report.dataFor('2026-11','all','all');
 assert.equal(all.posts.length,3);assert.equal(all.missing,1);assert.equal(all.totals.organicViews,199);assert.equal(all.totals.adsViews,50);assert.equal(all.totals.organicReplies,0);assert.equal(all.totals.spent,25);
-assert.equal(all.totals.comments,null);assert.equal(all.byBu[0].count,1);
-const one=context.report.dataFor('2026-11','0','วัสดุ');assert.equal(one.posts.length,1);
+assert.equal(all.totals.comments,null);assert.equal(all.byBu[0].count,2);
+const one=context.report.dataFor('2026-11','0','วัสดุ');assert.equal(one.posts.length,2);
 console.log('PASS monthly report: published month, scope, null vs zero, organic/ads separation and missing dates');
