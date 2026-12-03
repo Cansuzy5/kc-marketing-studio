@@ -10,6 +10,10 @@
 .monthly-preview{overflow:auto;max-height:55vh;padding:20px;background:#eef4f0;border:1px solid #dce7e2;border-radius:14px;text-align:center}
 .monthly-preview canvas{display:block;width:min(100%,1080px);height:auto;margin:auto;background:#fff;box-shadow:0 8px 30px #1b493b24;transition:width .2s ease}
 .monthly-preview canvas[height="1900"]{width:min(100%,650px)}
+.monthly-pages{display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:12px 0 0}
+.monthly-pages span{color:#68817b;font-size:13px;margin-right:5px}
+.monthly-pages button.active{background:#164e46;color:#fff;border-color:#164e46}
+.monthly-pages[hidden]{display:none}
 .monthly-actions{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;padding:16px 0 0}
 .monthly-actions button{min-width:165px}
 @media(max-width:650px){#monthly-report-dialog{padding:15px}.monthly-controls label{flex:1 1 130px;min-width:130px}.monthly-preview{padding:8px;max-height:48vh}.monthly-actions button{min-width:130px}}
