@@ -1,12 +1,15 @@
-#monthly-report-dialog{width:min(1100px,96vw);max-width:none;max-height:94vh;padding:24px;border:1px solid #dce7e2;border-radius:20px;box-shadow:0 24px 80px #163e3940;background:#fff;color:#153e39}
+#monthly-report-dialog{width:min(1320px,96vw);max-width:none;max-height:94vh;padding:24px;border:1px solid #dce7e2;border-radius:20px;box-shadow:0 24px 80px #163e3940;background:#fff;color:#153e39}
 #monthly-report-dialog::backdrop{background:#12332db0;backdrop-filter:blur(3px)}
 #monthly-report-dialog .dialog-head{padding:0 0 16px;align-items:flex-start}
+.monthly-switches{display:flex;gap:12px;flex-wrap:wrap;padding:4px 0 12px}
+.monthly-switches label{display:grid;gap:5px;flex:1 1 300px;color:#164e46;font-size:13px;font-weight:700}
+.monthly-switches select{height:47px;border:1px solid #9ccfc1;border-radius:11px;background:#e7f4ed;padding:0 14px;color:#164e46;font-weight:700}
 .monthly-controls{display:flex;gap:12px;flex-wrap:wrap;align-items:end;padding:8px 0 12px}
 .monthly-controls label{display:grid;gap:5px;color:#68817b;font-size:13px;font-weight:600;min-width:180px}
 .monthly-controls input,.monthly-controls select{height:40px;border:1px solid #dce7e2;border-radius:9px;background:#fff;padding:0 12px;color:#153e39}
 .monthly-preview{overflow:auto;max-height:55vh;padding:20px;background:#eef4f0;border:1px solid #dce7e2;border-radius:14px;text-align:center}
-.monthly-preview canvas{display:block;width:min(100%,690px);height:auto;margin:auto;background:#fff;box-shadow:0 8px 30px #1b493b24}
+.monthly-preview canvas{display:block;width:min(100%,1080px);height:auto;margin:auto;background:#fff;box-shadow:0 8px 30px #1b493b24;transition:width .2s ease}
+.monthly-preview canvas[height="1900"]{width:min(100%,650px)}
 .monthly-actions{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;padding:16px 0 0}
 .monthly-actions button{min-width:165px}
 @media(max-width:650px){#monthly-report-dialog{padding:15px}.monthly-controls label{flex:1 1 130px;min-width:130px}.monthly-preview{padding:8px;max-height:48vh}.monthly-actions button{min-width:130px}}
-
