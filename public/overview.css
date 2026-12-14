@@ -90,3 +90,28 @@ body:not(.performance-active) #import-facebook{display:none}
  .mk-box h2{font-size:16px}
  .mk-key{font-size:11px}
 }
+
+/* Keep the import action readable against the white and dark areas of the banner. */
+.performance-active .mk-banner .mk-import{
+ display:inline-flex;align-items:center;justify-content:center;gap:10px;
+ min-height:48px;padding:12px 21px;border:1px solid #ffe4a9;border-radius:11px;
+ color:#103c32;background:#ffda8a;font-size:15px;font-weight:700;line-height:1.4;
+ box-shadow:0 3px 9px #082e2740;white-space:normal;
+}
+.performance-active .mk-banner .mk-import:hover{background:#ffe7b3}
+.performance-active .mk-banner .mk-import:focus-visible{outline:3px solid white;outline-offset:4px}
+.mk .mk-post-ref{display:flex;flex-wrap:wrap;gap:4px 9px;align-items:center;font-size:12px;color:#385b51;overflow-wrap:anywhere;white-space:normal;max-width:265px}
+.mk-post-ref a{color:#126451;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.mk .mk-post-ref a{white-space:nowrap}
+.mk-history p{overflow-wrap:anywhere}
+#fb-import .fb-identity{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;color:#355850;margin-bottom:5px;font-size:12px}
+#fb-import .fb-identity a{font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#fb-import .fb-identity span{font-variant-numeric:tabular-nums;user-select:all}
+#fb-import .fb-match-info{padding:7px 11px;border-radius:8px;background:#e2f5ed;color:#105c48;font-weight:600;margin-bottom:7px}
+#fb-import .fb-match-info.review{background:#fff0d7;color:#87451e}
+#fb-import .fb-prior{margin-top:10px;color:#38584f;font-weight:600}
+#fb-import .fb-prior+.fb-grid{margin-top:6px}
+@media(max-width:650px){
+ .performance-active .mk-banner .mk-import{width:100%;margin-top:4px}
+ .mk .mk-post-ref{max-width:120px}
+}

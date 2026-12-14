@@ -183,7 +183,7 @@ const FacebookResults=(()=>{
     const t=exact[0],existing=canonical(t.postUrl);
     p.id=t.id;
     add(assigned,t.id,p);
-    p.reason=byId?'รหัสโพสต์ตรงกัน':existing===numeric?'รหัสเพจและโพสต์ตรงกัน':'ลิงก์ตรงกัน';
+    p.reason=byId?'ID เพจและ ID โพสต์ตรงกัน':existing===numeric?'รหัสเพจและโพสต์ตรงกัน':'ลิงก์ตรงกัน';
     const remembered=byId&&t.facebook.published===r.date&&t.facebook.pairedDate===(t.publishedDate||'')
      &&t.facebook.pairedLink===(t.postUrl?existing:'')&&(!t.postUrl||!!existing);
     p.auto=!!remembered||(!r.shared||!!byId)&&(!t.publishedDate||t.publishedDate===r.date)
@@ -376,7 +376,7 @@ const FacebookResults=(()=>{
    </div>
    <div class="fb-scopes"></div><div class="fb-hint">เลือกอัปเดตงานเดิมหรือสร้างโพสต์นอกแผนได้ในไฟล์เดียว · สร้างเฉพาะในระบบ ไม่มีการโพสต์ซ้ำบน Facebook</div>
    <div data-summary aria-live="polite"></div>
-   <div class="fb-nav" hidden><select aria-label="กรองผลการจับคู่" data-filter><option value="all">ทุกรายการ</option><option value="ready">เลือกแล้ว</option><option value="updates">อัปเดตงานเดิม</option><option value="unmatched">ยังไม่มีคู่</option><option value="create">สร้างโพสต์ใหม่</option><option value="inferred">จับคู่จากข้อความ</option><option value="review">รอตรวจ / ยังไม่เลือก</option><option value="shared">โพสต์แชร์</option><option value="skip">ข้าม</option></select><button class="secondary" type="button" data-bulk hidden></button><button class="secondary" data-prev>‹ ก่อนหน้า</button><span></span><button class="secondary" data-next>ถัดไป ›</button></div>
+   <div class="fb-nav" hidden><select aria-label="กรองผลการจับคู่" data-filter><option value="all">ทุกรายการ</option><option value="ready">เลือกแล้ว</option><option value="previous">เคยนำเข้าแล้ว</option><option value="updates">อัปเดตงานเดิม</option><option value="unmatched">ยังไม่มีคู่</option><option value="create">สร้างโพสต์ใหม่</option><option value="inferred">จับคู่จากข้อความ</option><option value="review">รอตรวจ / ยังไม่เลือก</option><option value="shared">โพสต์แชร์</option><option value="skip">ข้าม</option></select><button class="secondary" type="button" data-bulk hidden></button><button class="secondary" data-prev>‹ ก่อนหน้า</button><span></span><button class="secondary" data-next>ถัดไป ›</button></div>
    <div class="fb-list"></div>
    <div class="dialog-foot"><span role="status" data-note></span><button class="primary" data-save disabled>ยืนยันอัปเดต</button></div>`;
   document.body.append(d);
@@ -467,16 +467,23 @@ const FacebookResults=(()=>{
    const canExpand=mode.value!=='new'&&!p.done&&!p.blocked&&!p.exact&&(p.expanded||choices.length<p.choices.length);
    const status=p.done?'บันทึกแล้ว':p.blocked||(!choices.length?(p.choices.length?'ไม่มีงานวันเดียวกัน':'ไม่พบงานใน BU และช่วงนี้'):p.reason||'ตรวจสอบ');
    const suggestions=selectable&&!t?p.suggestions.filter(s=>choices.includes(s.t)):[];
-   box.innerHTML=`<div class="fb-pair"><div><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.page)} ↗</a> · ${esc(r.time)} ${r.shared?'· แชร์':''}
+   const old=latest(t);
+   const matchLabel=p.inferred?'แนะนำจากข้อความและวันที่ · ตรวจสอบก่อนยืนยัน':old?'เคยนำเข้าแล้ว · '+(t.facebookImport?.unplanned?'นอกแผน':'ตามแผน'):p.exact&&t?'ตรงกับงานในระบบ · ยังไม่เคยนำเข้ายอด':'';
+   box.innerHTML=`<div class="fb-pair"><div>
+    <div class="fb-identity"><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">เปิดโพสต์ต้นฉบับ ↗</a><span>ID โพสต์ ${esc(r.postId)}</span></div>
+    <div class="fb-identity">${esc(r.page)} · ID เพจ ${esc(r.pageId)}</div>
+    เผยแพร่ ${esc(r.time)} ${r.shared?'· แชร์':''}
     <p class="fb-source">${esc(r.title.slice(0,220)||r.postId)}</p>
-    <details><summary>ดูข้อความเต็มและรหัสโพสต์</summary>${esc(r.title)}<br>ID ${esc(r.postId)}</details></div>
-    <div>${p.creating&&!p.done?creationPanel(p):`<b>${esc(p.done&&p.creating?'สร้างงานแล้ว · '+p.newTitle:status)}</b>
+    <details><summary>ดูข้อความเต็ม</summary>${esc(r.title)}</details></div>
+    <div>${matchLabel&&!p.done?`<div class="fb-match-info ${p.inferred||caution?'review':''}">${esc(matchLabel)}</div>`:''}
+     ${p.creating&&!p.done?creationPanel(p):`<b>${esc(p.done&&p.creating?'สร้างงานแล้ว · '+p.newTitle:status)}</b>
     ${t?candidate(t,'','',p.exact?r.date:''):suggestions.map(({t,why})=>candidate(t,why,`<button type="button" class="secondary" data-pick="${esc(t.id)}">จับคู่กับงานนี้</button>`,p.exact?r.date:'')).join('')}
     ${selectable?`<details class="fb-search" ${!t&&!suggestions.length?'open':''}><summary>${t?'เปลี่ยนคู่ / ยกเลิก':'ค้นหางานเอง'} · ${choices.length} งาน${p.exact?'':p.expanded?' ในช่วงไฟล์':' วันเดียวกัน'}</summary>${choices.length>1?'<input type="search" placeholder="ชื่อ รหัส วันที่ หรือลิงก์" aria-label="ค้นหางาน">':''}<select aria-label="จับคู่กับงาน">${options(p)}</select></details>`:''}
     ${canExpand?`<button type="button" class="secondary fb-widen" data-widen>${p.expanded?'ดูเฉพาะวันเดียวกัน':'ดูทั้งช่วงในไฟล์ · '+p.choices.length+' งาน'}</button>`:''}
     ${mode.value!=='update'&&canCreate(p)?'<button type="button" class="secondary fb-new" data-create>＋ เก็บผลนอกแผน</button>':''}`}
     </div></div>
-    ${grid(r.metrics,latest(t)?.metrics)}
+    ${old?`<div class="fb-prior">ยอดเดิม (${esc(old.asOf)}) → ยอดในไฟล์ (${esc(day.value||'เลือกวันที่เก็บยอด')})</div>`:''}
+    ${grid(r.metrics,old?.metrics)}
     <label class="fb-check"><input type="checkbox" ${p.checked?'checked':''} ${stop||p.done?'disabled':''}>${esc(p.done?'บันทึกแล้ว':p.creating?'สร้างโพสต์นี้พร้อมยอด Facebook':stop||(caution?caution+' · ตรวจแล้ว ยืนยันคู่นี้':p.inferred?'ระบบจับคู่ให้แล้ว · ตรวจสอบก่อนยืนยัน':'อัปเดตโพสต์นี้'))}</label>`;
    const sel=box.querySelector('.fb-search select'),input=box.querySelector('[type=search]');
    const change=()=>{note.textContent='';box.replaceWith(card(p));summary();};
@@ -511,6 +518,7 @@ const FacebookResults=(()=>{
      case 'all':return true;
      case 'shared':return p.r.shared;
      case 'inferred':return p.inferred&&!p.creating;
+     case 'previous':return !p.creating&&!!latest(p.choices.find(t=>t.id===p.id));
      case 'updates':return !!p.id&&!p.creating&&!p.done&&!p.blocked;
      case 'unmatched':return !p.id&&!p.creating&&canCreate(p);
      case 'create':return p.creating;

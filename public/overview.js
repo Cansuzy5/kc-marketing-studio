@@ -185,13 +185,18 @@ const MarketingOverview=(()=>{
   return `<section class="mk-box"><header><h2>Top 10 คอนเทนต์</h2><select aria-label="จัดอันดับตาม" data-mk="rank">${choices([...selectable,'cpr'],k)}</select></header>
   <div class="mk-top">${top.map((r,i)=>`<button data-post="${rows.indexOf(r)}"><b>${i+1}</b>${picture(r)}<span>${esc(r.t.title)}<small>${esc(BUS[r.bu].short)} · ${esc(r.channel)}</small></span><strong>${value(k,r[k])}</strong></button>`).join('')||'<p>ยังไม่มีข้อมูลสำหรับจัดอันดับนี้</p>'}</div></section>`;
  }
+ function postRef(f){
+  if(!f?.postId)return '';
+  const link=FacebookResults.canonical(f.url)?`<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">เปิดโพสต์ ↗</a>`:'';
+  return `<small class="mk-post-ref"><span>ID ${esc(f.postId)}</span>${link}</small>`;
+ }
  function details(rows,page,performance){
   const per=20,max=Math.max(1,Math.ceil(rows.length/per));
   page=Math.min(max-1,Math.max(0,page));
   const cols=performance?['views','viewers','reactions','comments','shares','clicks','seconds','average']:columns;
   return `<section class="mk-box"><header><h2>รายละเอียดรายโพสต์ · ${rows.length}</h2><button class="secondary" data-xlsx>↓ ส่งออกผล Excel</button></header>
   <div class="mk-scroll"><table><thead><tr><th>โพสต์ / วันที่</th><th>BU / ช่องทาง</th><th>${performance?'ที่มา':'ผลลัพธ์'}</th>${cols.map(k=>`<th>${label[k]}</th>`).join('')}<th>เก็บยอด Facebook</th></tr></thead>
-  <tbody>${rows.slice(page*per,page*per+per).map((r,i)=>`<tr><td><button data-post="${i+page*per}">${esc(r.t.title)}</button><small>${dateText(r.date)}</small></td><td>${esc(BUS[r.bu].short)}<small>${esc(r.channel)}</small></td><td>${performance?r.t.facebookImport?.unplanned?'นอกแผน':'ตามแผน':esc(r.label)}</td>${cols.map(k=>`<td>${value(k,r[k])}</td>`).join('')}<td>${esc(r.asOf||'—')}</td></tr>`).join('')}</tbody></table></div>
+  <tbody>${rows.slice(page*per,page*per+per).map((r,i)=>`<tr><td><button data-post="${i+page*per}">${esc(r.t.title)}</button><small>${dateText(r.date)}</small>${performance?postRef(r.source.facebook):""}</td><td>${esc(BUS[r.bu].short)}<small>${esc(r.channel)}</small></td><td>${performance?r.t.facebookImport?.unplanned?'นอกแผน':'ตามแผน':esc(r.label)}</td>${cols.map(k=>`<td>${value(k,r[k])}</td>`).join('')}<td>${esc(r.asOf||'—')}</td></tr>`).join('')}</tbody></table></div>
   ${max>1?`<div class="mk-pages"><button data-page="${page-1}" ${!page?'disabled':''}>‹ ก่อนหน้า</button> ${page+1} / ${max} <button data-page="${page+1}" ${page+1===max?'disabled':''}>ถัดไป ›</button></div>`:''}</section>`;
  }
  function exportRows(rows,performance){
@@ -213,7 +218,7 @@ const MarketingOverview=(()=>{
   const f=r.source.facebook,d=document.createElement('dialog');
   d.className='mk-history';
   d.innerHTML=`<div class="dialog-head"><h2>ประวัติผล Facebook</h2><button class="icon-button" aria-label="ปิด">×</button></div>
-  <div class="mk-box"><h3>${esc(r.source.title)}</h3><p>${esc(f.page)} · ${esc(f.postId)} · ${esc(f.published)}</p>
+  <div class="mk-box"><h3>${esc(r.source.title)}</h3><p>${esc(f.page)} · ID เพจ ${esc(f.pageId)}<br>ID โพสต์ ${esc(f.postId)} · เผยแพร่ ${esc(f.published)}</p>
   ${FacebookResults.canonical(f.url)?`<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">เปิดโพสต์ ↗</a>`:''}
   ${f.history.slice().reverse().map(h=>`<h4>ยอดสะสม ณ ${esc(h.asOf)}</h4><div class="mk-numbers">${Object.entries(h.metrics).filter(([k])=>Object.hasOwn(label,k)).map(([k,v])=>`<div>${label[k]}<b>${fmt(v)}</b>${h.reported&&!h.reported.includes(k)?'<small>คงค่าครั้งก่อน</small>':''}</div>`).join('')}</div>`).join('')}</div>`;
   d.querySelector('button').onclick=()=>d.close();d.onclose=()=>d.remove();document.body.append(d);d.showModal();
@@ -306,10 +311,12 @@ const MarketingOverview=(()=>{
   const months=[...new Set(rows.map(r=>r.date.slice(0,7)))];
   $('#view').innerHTML=`<div class="mk"><div class="mk-banner"><div><small>FACEBOOK PERFORMANCE</small><h2>ผลลัพธ์จากไฟล์นำเข้า</h2>
    <div>CSV / Excel (.xlsx) · รายงานเนื้อหา Facebook ภาษาไทยแบบยอดสะสม · ไม่เกิน 5 MB</div></div>
-   <button class="secondary" data-import-fb>↑ นำเข้าไฟล์</button></div>
+   <button type="button" class="mk-import" data-import-fb>
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+    นำเข้าไฟล์ CSV / Excel</button></div>
    <div class="mk-tools"><label>เดือนเผยแพร่<select id="performance-month">${options([['','ทุกเดือน'],...months.map(m=>[m,new Date(m+'-01T12:00:00').toLocaleDateString('th-TH',{month:'long',year:'numeric'})])],'')}</select></label>
    <label>ที่มา<select id="performance-source"><option value="all">ทุกโพสต์</option><option value="plan">ตามแผน</option><option value="other">นอกแผน</option></select></label>
-   <span>เปิดชื่อโพสต์เพื่อดูประวัติการนำเข้า</span></div><div class="mk" data-results></div></div>`;
+   <span>กดชื่อโพสต์เพื่อดูยอดแต่ละรอบ หรือกด “เปิดโพสต์” เพื่อดูบน Facebook</span></div><div class="mk" data-results></div></div>`;
   const month=$('#performance-month'),kind=$('#performance-source'),root=$('[data-results]');
   const update=(page=0)=>{
    const selected=rows.filter(r=>r.date.startsWith(month.value)&&(kind.value==='all'||!!r.t.facebookImport?.unplanned===(kind.value==='other')));
