@@ -104,8 +104,57 @@ const MonthlyReport=(()=>{
   rect(ctx,60,1230,1280,390,'#fff',18);text(ctx,'โพสต์ Ads ที่ตอบรับสูง',90,1290,31,palette.ink,700);model.top.forEach((t,i)=>{const y=1365+i*83;rect(ctx,90,y-33,47,47,i===0?palette.coral:palette.mint,11);text(ctx,i+1,105,y,24,i===0?'#fff':palette.ink,700);text(ctx,fit(ctx,t.title,690,23),160,y-3,23,palette.ink,600);text(ctx,`${t.bu} · ${t.channel}  |  ตอบกลับ ${fmt(t.replies)}  |  ใช้จ่าย ${fmt(t.spent,true)}`,160,y+30,19,palette.muted);});if(!model.top.length)text(ctx,'ยังไม่มีข้อมูลในช่วงที่เลือก',90,1370,24,palette.muted);
   rect(ctx,60,1660,1280,135,palette.blue,16);text(ctx,'วิธีอ่านตัวเลข',90,1710,25,palette.ink,700);text(ctx,'ข้อมูล Ads เป็นยอดสะสมของโพสต์ที่ช่วงยิงทับเดือนนี้ ไม่ใช่ผลเฉพาะเดือน',90,1750,21,palette.ink);text(ctx,`โพสต์ที่ไม่มีวันเริ่มยิง ใช้วันเผยแพร่แทน ${model.missingDates} รายการ · “—” = ยังไม่รายงาน`,90,1780,19,palette.muted);text(ctx,'KC MARKETING STUDIO · ข้อมูลตามที่ทีมบันทึกในระบบ',60,1850,19,palette.muted);
  }
+ function drawFacebook(month,bu,unit,scope,slides){
+  const fb=FacebookResults,ctx=canvas.getContext('2d');
+  const list=fb.posts(tasks.filter(t=>t.facebook?.published?.startsWith(month)
+   &&(bu==='all'||contentBus(t).includes(Number(bu)))
+   &&(unit==='all'||(bu==='all'?t.unit===unit:matchesBranch(t,Number(bu),unit)))));
+  const dates=list.map(t=>fb.latest(t).asOf).sort();
+  const range=dates.length?'เก็บยอด '+dates[0]+(dates[0]===dates.at(-1)?'':' ถึง '+dates.at(-1)):'ยังไม่มีผล Facebook สำหรับเดือนที่เลือก';
+  const width=slides?1920:W,height=slides?1080:H,left=64,inner=width-2*left;
+  const keys=['views','viewers','reactions','comments','shares','clicks'];
+  const names=['ยอดดู','ผู้ชมรายโพสต์','ความรู้สึก','คอมเมนต์','แชร์','คลิก'];
+  const value=n=>fmt(n??null);
+  const totals=fb.totals(list);
+  const ranked=list.map(t=>({label:t.title,...fb.latest(t).metrics})).sort((a,b)=>(b.views??-1)-(a.views??-1));
+  const groups=BUS.map((b,i)=>{
+   const group=list.filter(t=>t.bu===i);
+   return {label:b.short+'  ·  '+group.length+' โพสต์',...fb.totals(group),count:group.length};
+  }).filter(r=>r.count);
+  if(slides)slideFrame(ctx,month,scope,['Facebook · ยอดสะสมของโพสต์','Facebook · ผลตาม BU เจ้าของงาน','Facebook · โพสต์ที่มียอดดูสูงสุด'][page-1],page);
+  else{
+   canvas.width=W;canvas.height=H;rect(ctx,0,0,W,H,palette.paper);
+   rect(ctx,0,0,W,230,palette.green);text(ctx,'KC   /   MARKETING STUDIO',left,68,28,'#fff',700);
+   text(ctx,'Facebook · ยอดสะสมของโพสต์',left,140,46,'#fff',700);
+   text(ctx,periodLabel(month)+'  ·  '+scope,left,194,26,palette.mint,500,inner);
+  }
+  const columns=slides?6:3;
+  const w=(inner+14)/columns;
+  if(!slides||page===1)keys.forEach((k,i)=>{
+   const x=left+i%columns*w,y=264+Math.floor(i/columns)*152;
+   rect(ctx,x,y,w-14,136,'#fff',18);rect(ctx,x,y,8,136,i%2?palette.teal:palette.coral,4);
+   text(ctx,names[i],x+25,y+45,25,palette.muted,500);
+   text(ctx,value(totals[k]),x+25,y+102,40,palette.ink,700,w-55);
+  });
+  function table(rows,title,y,step){
+   const labelWidth=slides?650:430,numWidth=(inner-labelWidth)/6;
+   text(ctx,title,left,y,32,palette.ink,700);
+   const line=(row,index,head=false)=>{
+    const top=y+22+index*step,colour=head?'#fff':palette.ink;
+    rect(ctx,left,top,inner,step-5,head?palette.green:index%2?'#fff':palette.mint,12);
+    text(ctx,fit(ctx,row.label,labelWidth-45,25),left+18,top+step*.59,25,colour,600,labelWidth-40);
+    keys.forEach((k,i)=>text(ctx,head?names[i]:value(row[k]),left+labelWidth+i*numWidth,top+step*.59,head?21:25,colour,500,numWidth-12));
+   };
+   line({label:'รายการ'},0,true);rows.forEach((row,i)=>line(row,i+1));
+  }
+  if(!slides||page===2)table(groups,'ผลตาม BU เจ้าของงาน',slides?310:620,slides?105:74);
+  if(!slides||page!==2)table(ranked.slice(0,!slides?7:page===1?4:8),'อันดับตามยอดดูสะสม',!slides?1100:page===1?477:298,!slides?76:page===1?83:67);
+  rect(ctx,left,height-145,inner,91,palette.blue,14);
+  text(ctx,'โพสต์เผยแพร่ในเดือนที่เลือก '+list.length+' รายการ  ·  '+range,left+24,height-107,24,palette.ink,600,inner-50);
+  text(ctx,'ผลสะสมตลอดอายุโพสต์ อาจรวม Ads และผู้ชมซ้ำระหว่างโพสต์  ·  รวมเฉพาะยอดที่มีข้อมูล  ·  — ยังไม่มีข้อมูล',left+24,height-73,21,palette.muted,400,inner-50);
+ }
  function options(previous='all'){const bu=buInput.value;const names=bu==='all'?[...new Set(tasks.map(t=>t.unit).filter(Boolean))]:BUS[Number(bu)]?.units||[];unitInput.innerHTML='<option value="all">ทุกหน่วยย่อย</option>'+names.map(u=>`<option value="${safe(u)}">${safe(u)}</option>`).join('');unitInput.value=[...unitInput.options].some(o=>o.value===previous)?previous:'all';}
- function render(){try{const bu=buInput.value,unit=unitInput.value,month=monthInput.value;if(!/^\d{4}-\d{2}$/.test(month))throw Error('เลือกเดือนที่ต้องการ');const scope=(bu==='all'?'ทุก BU ของ KC':BUS[Number(bu)]?.name||'ทุก BU')+(unit==='all'?'':' · '+unit);const type=typeInput.value,slides=layoutInput.value==='slide';dialog.querySelector('[data-pages]').hidden=!slides;if(slides)drawSlide(slideData(month,bu,unit),month,scope,type,page);else if(type==='ads')drawPaperAds(slideData(month,bu,unit),month,scope);else draw(dataFor(month,bu,unit),dataFor(previousMonth(month),bu,unit),month,scope);dialog.querySelectorAll('[data-page]').forEach(b=>{b.classList.toggle('active',Number(b.dataset.page)===page);b.setAttribute('aria-current',Number(b.dataset.page)===page?'page':'false');});ready=true;message.textContent=slides?'สไลด์ '+page+'/3 · เลือกหน้าแล้วพรีวิวเปลี่ยนทันที':'รายงานกระดาษ · ตัวเลขที่ไม่กรอกแสดง —';}catch(e){ready=false;message.textContent='สร้างรายงานไม่สำเร็จ: '+e.message;}}
+ function render(){try{const bu=buInput.value,unit=unitInput.value,month=monthInput.value;if(!/^\d{4}-\d{2}$/.test(month))throw Error('เลือกเดือนที่ต้องการ');const scope=(bu==='all'?'ทุก BU ของ KC':BUS[Number(bu)]?.name||'ทุก BU')+(unit==='all'?'':' · '+unit);const type=typeInput.value,slides=layoutInput.value==='slide';dialog.querySelector('[data-pages]').hidden=!slides;dialog.querySelector('[data-page="1"]').textContent=type==='facebook'?'1 · ภาพรวม Facebook':'1 · ภาพรวม Ads';if(type==='facebook')drawFacebook(month,bu,unit,scope,slides);else if(slides)drawSlide(slideData(month,bu,unit),month,scope,type,page);else if(type==='ads')drawPaperAds(slideData(month,bu,unit),month,scope);else draw(dataFor(month,bu,unit),dataFor(previousMonth(month),bu,unit),month,scope);dialog.querySelectorAll('[data-page]').forEach(b=>{b.classList.toggle('active',Number(b.dataset.page)===page);b.setAttribute('aria-current',Number(b.dataset.page)===page?'page':'false');});ready=true;message.textContent=type==='facebook'?'แสดงยอดสะสมล่าสุดของโพสต์ที่เผยแพร่ในเดือนที่เลือก อาจรวมยอด Ads':slides?'สไลด์ '+page+'/3 · เลือกหน้าแล้วพรีวิวเปลี่ยนทันที':'รายงานกระดาษ · ตัวเลขที่ไม่กรอกแสดง —';}catch(e){ready=false;message.textContent='สร้างรายงานไม่สำเร็จ: '+e.message;}}
  async function refresh(){message.textContent='กำลังโหลดข้อมูลล่าสุด…';try{if(!KC.demo)await KC.reloadContent();await document.fonts.ready;options(unitInput.value);render();}catch(e){message.textContent='โหลดข้อมูลล่าสุดไม่สำเร็จ: '+e.message;}}
  function download(blob,name){const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
  function asBlob(type,quality){return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('สร้างไฟล์ภาพไม่สำเร็จ')),type,quality));}
@@ -120,7 +169,7 @@ const MonthlyReport=(()=>{
  function filename(ext){return `KC_Marketing_${layoutInput.value}_${typeInput.value}_${monthInput.value}_${buInput.value}${layoutInput.value==='slide'&&ext!=='pdf'?`_slide_${page}`:''}.${ext}`;}
  function setup(){
   const anchor=document.querySelector('#export-plan');if(!anchor)return;const button=document.createElement('button');button.id='monthly-report';button.className='secondary';button.textContent='▤ รายงานประจำเดือน';anchor.after(button);
-  dialog=document.createElement('dialog');dialog.id='monthly-report-dialog';dialog.innerHTML=`<div class="dialog-head"><div><div class="eyebrow">MONTHLY PERFORMANCE</div><h2>ส่งออกรายงานการตลาด</h2></div><button class="icon-button" type="button" data-close aria-label="ปิด">×</button></div><div class="monthly-switches"><label>ขนาดงาน <select data-layout><option value="slide">สไลด์ 16:9 · สำหรับ Canva</option><option value="paper">รายงานกระดาษ · แนวตั้ง</option></select></label><label>เนื้อหา <select data-type><option value="ads">เน้นผลงาน Ads</option><option value="all">Ads + Organic</option></select></label></div><div class="monthly-controls"><label>เดือน <input type="month" data-month></label><label>BU <select data-bu></select></label><label>หน่วยย่อย <select data-unit></select></label><button class="secondary" type="button" data-refresh>↻ โหลดข้อมูลล่าสุด</button></div><p class="form-hint" data-message role="status"></p><div class="monthly-preview"><canvas width="1920" height="1080" aria-label="พรีวิวรายงานตามรูปแบบที่เลือก"></canvas></div><div class="monthly-pages" data-pages><span>เลือกสไลด์ที่จะพรีวิวและดาวน์โหลดเป็นภาพ</span><button class="secondary" type="button" data-page="1">1 · ภาพรวม Ads</button><button class="secondary" type="button" data-page="2">2 · แยก BU</button><button class="secondary" type="button" data-page="3">3 · รายละเอียดโพสต์</button></div><div class="monthly-actions"><button class="primary" type="button" data-format="png">↓ PNG หน้านี้</button><button class="primary" type="button" data-format="jpg">↓ JPG หน้านี้</button><button class="primary" type="button" data-format="pdf">↓ PDF ครบชุด</button></div>`;
+  dialog=document.createElement('dialog');dialog.id='monthly-report-dialog';dialog.innerHTML=`<div class="dialog-head"><div><div class="eyebrow">MONTHLY PERFORMANCE</div><h2>ส่งออกรายงานการตลาด</h2></div><button class="icon-button" type="button" data-close aria-label="ปิด">×</button></div><div class="monthly-switches"><label>ขนาดงาน <select data-layout><option value="slide">สไลด์ 16:9 · สำหรับ Canva</option><option value="paper">รายงานกระดาษ · แนวตั้ง</option></select></label><label>เนื้อหา <select data-type><option value="ads">เน้นผลงาน Ads</option><option value="all">Ads + Organic</option><option value="facebook">Facebook · ยอดสะสมตามเดือนเผยแพร่</option></select></label></div><div class="monthly-controls"><label>เดือน <input type="month" data-month></label><label>BU <select data-bu></select></label><label>หน่วยย่อย <select data-unit></select></label><button class="secondary" type="button" data-refresh>↻ โหลดข้อมูลล่าสุด</button></div><p class="form-hint" data-message role="status"></p><div class="monthly-preview"><canvas width="1920" height="1080" aria-label="พรีวิวรายงานตามรูปแบบที่เลือก"></canvas></div><div class="monthly-pages" data-pages><span>เลือกสไลด์ที่จะพรีวิวและดาวน์โหลดเป็นภาพ</span><button class="secondary" type="button" data-page="1">1 · ภาพรวม Ads</button><button class="secondary" type="button" data-page="2">2 · แยก BU</button><button class="secondary" type="button" data-page="3">3 · รายละเอียดโพสต์</button></div><div class="monthly-actions"><button class="primary" type="button" data-format="png">↓ PNG หน้านี้</button><button class="primary" type="button" data-format="jpg">↓ JPG หน้านี้</button><button class="primary" type="button" data-format="pdf">↓ PDF ครบชุด</button></div>`;
   document.body.append(dialog);canvas=dialog.querySelector('canvas');monthInput=dialog.querySelector('[data-month]');buInput=dialog.querySelector('[data-bu]');unitInput=dialog.querySelector('[data-unit]');layoutInput=dialog.querySelector('[data-layout]');typeInput=dialog.querySelector('[data-type]');message=dialog.querySelector('[data-message]');dialog.querySelector('[data-close]').onclick=()=>dialog.close();
   button.onclick=()=>{monthInput.value=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'}).slice(0,7);layoutInput.value='slide';typeInput.value='ads';page=1;const allowed=KC.demo?BUS.map((_,i)=>i):[...new Set(KC.units().map(u=>u.bu_id))];buInput.innerHTML='<option value="all">ทุก BU ของ KC</option>'+allowed.map(i=>`<option value="${i}">${safe(BUS[i].name)}</option>`).join('');options();dialog.showModal();render();refresh();};
   buInput.onchange=()=>{options();render();};for(const input of [monthInput,unitInput,typeInput])input.onchange=render;layoutInput.onchange=()=>{page=1;render();};dialog.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{page=Number(b.dataset.page);render();});dialog.querySelector('[data-refresh]').onclick=refresh;

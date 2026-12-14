@@ -205,6 +205,18 @@ const KC = (() => {
   const saved=check(result);if(!saved)throw Error('งานนี้ถูกแก้ไขโดยคนอื่นแล้ว ปิดหน้าต่างและกดโหลดข้อมูลล่าสุดก่อนแก้ไขอีกครั้ง');
   rows=rows.filter(r=>r.id!==saved.id);rows.push(saved);Object.assign(t,await hydrate(saved));
  }
+ // Preserve the server payload, including attachments. Do not re-upload or re-sign media for a metrics update.
+ async function saveFacebook(t,facebook){
+  const old=rows.find(r=>r.id===t.id);
+  if(!member?.active||!old||old.deleted_at||old.version!==t.version||old.payload.channel!=='Facebook')throw Error('งานเปลี่ยนแปลงแล้ว กรุณาโหลดข้อมูลล่าสุด');
+  const owner=member.user_id;
+  const saved=check(await client.from('content_items').update({payload:{...old.payload,facebook}})
+   .eq('id',old.id).eq('version',old.version).is('deleted_at',null).select().maybeSingle());
+  if(!saved)throw Error('มีการแก้ไขงานหรือสิทธิ์เปลี่ยนแปลง');
+  if(owner!==member?.user_id||!rows.includes(old))throw Error('มีการโหลดข้อมูลใหม่ โปรดตรวจประวัติ');
+  rows=rows.map(r=>r===old?saved:r);
+  tasks=tasks.map(x=>x===t?{...x,facebook:saved.payload.facebook,version:saved.version}:x);
+ }
  async function trash(id,version,restore=false){const result=check(await client.from('content_items').update({deleted_at:restore?null:new Date().toISOString()}).eq('id',id).eq('version',version).select().maybeSingle());if(!result)throw Error('รายการเปลี่ยนแปลงแล้ว กรุณาโหลดข้อมูลล่าสุด');}
  function editor(){if(demo)return;q('#trash-task').hidden=!editing;
   [...field('bu').options].forEach(o=>o.disabled=!units.some(u=>u.bu_id===Number(o.value)));
@@ -241,5 +253,5 @@ const KC = (() => {
 
  let refreshingFiles=null;
  async function refreshFiles(){if(demo||!member?.active||q('.app').hidden)return;if(refreshingFiles)return refreshingFiles;const uid=member.user_id;refreshingFiles=(async()=>{const all=[...tasks.flatMap(t=>t.files||[]),...(q('#editor').open?draftFiles:[])],refs=all.flatMap(f=>[{f,path:f.path,url:'url',expiry:'expiresAt'},{f,path:f.thumbPath,url:'thumbUrl',expiry:'thumbExpiresAt'}]).filter(r=>r.path),paths=[...new Set(refs.filter(r=>!r.f[r.url]||r.f[r.expiry]<Date.now()+300000).map(r=>r.path))];for(const path of paths){const r=await client.storage.from('kc-files').createSignedUrl(path,3600);if(member?.user_id!==uid)return;if(r.error||!r.data?.signedUrl)continue;for(const {f,url,expiry} of refs.filter(x=>x.path===path)){const old=f[url];f[url]=r.data.signedUrl;f[expiry]=Date.now()+3600000;if(old){document.querySelectorAll('img').forEach(img=>{if(img.getAttribute('src')===old){img.src=f[url];img.hidden=false;}});document.querySelectorAll('a').forEach(a=>{if(a.getAttribute('href')===old)a.href=f[url];});}}}})();try{await refreshingFiles;}finally{refreshingFiles=null;}}
- return {demo,boot,save,editor,canBackfillThumbnails,backfillThumbnails,scopeUnits,refreshFiles,reloadContent:async()=>{await load();render();},people:()=>people,api:()=>client,units:()=>units};
+ return {demo,boot,save,saveFacebook,editor,canBackfillThumbnails,backfillThumbnails,scopeUnits,refreshFiles,reloadContent:async()=>{await load();render();},people:()=>people,api:()=>client,units:()=>units};
 })();
