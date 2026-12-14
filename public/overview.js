@@ -271,15 +271,21 @@ const MarketingOverview=(()=>{
  }
  function workBlock(m){
   const {planned,published,pending,waiting}=m;
-  const items=[['ตามแผน',planned.length],['ยังไม่เผยแพร่',pending.length],['เผยแพร่แล้ว',published.length],['มีผลแล้ว',published.length-waiting.length],['รอผล',waiting.length]];
+  const items=[['ตามแผน',planned.length],['โพสต์แล้ว',planned.length-pending.length],['ยังไม่โพสต์',pending.length],['เผยแพร่จริง',published.length],['มีผลแล้ว',published.length-waiting.length],['รอผล',waiting.length]];
+  const planIds=new Set(planned.map(g=>g.t.id));
+  const outside=published.filter(g=>!planIds.has(g.t.id));
+  const unplanned=outside.filter(g=>g.t.facebookImport?.unplanned).length;
+  const other=outside.length-unplanned,shifted=planned.length-pending.length-(published.length-outside.length);
+  const reasons=[unplanned&&('นอกแผน '+unplanned),other&&('กำหนดเดิมอยู่นอกช่วงหรือไม่ระบุ '+other),shifted&&('งานในแผนที่เผยแพร่นอกช่วง '+shifted)].filter(Boolean);
   return `<section class="mk-box mk-work">
    <header><h2>งานคอนเทนต์</h2><span>นับเป็นโพสต์แยกตามช่องทาง</span></header>
-   <div class="mk-work-grid">${items.map(([title,n],i)=>`<div class="${i===4&&n?'needs':''}"><span>${title}</span><b>${fmt(n)}</b></div>`).join('')}</div>
+   <div class="mk-work-grid">${['ตามกำหนดงาน','ตามวันเผยแพร่'].map((heading,j)=>`<div class="mk-work-set"><strong>${heading}</strong>${items.slice(j*3,j*3+3).map(([title,n],i)=>`<div class="${i===2&&n?'needs':''}"><span>${title}</span><b>${fmt(n)}</b></div>`).join('')}</div>`).join('')}</div>
+   ${reasons.length?`<div class="mk-reasons">ที่มาของส่วนต่าง (โพสต์) · ${reasons.join(' · ')}</div>`:''}
    <details><summary>แยกตามธุรกิจ${waiting.length?' · ดูโพสต์ที่รอผล':''}</summary>
    <div class="mk-scroll"><table><thead><tr><th>ธุรกิจ</th>${items.map(([title])=>`<th>${title}</th>`).join('')}</tr></thead><tbody>
    ${BUS.map((b,i)=>{const count=a=>a.filter(g=>g.t.bu===i).length,n=count(published),w=count(waiting);
-    return count(planned)||n?`<tr><td>${esc(b.short)}</td>${[count(planned),count(pending),n,n-w,w].map(x=>`<td>${x}</td>`).join('')}</tr>`:'';}).join('')}</tbody></table></div>
-   <p>สองช่องแรกนับตามกำหนดงาน อีกสามช่องนับตามวันเผยแพร่ รวมโพสต์นอกแผนที่นำเข้าแล้ว</p>
+    return count(planned)||n?`<tr><td>${esc(b.short)}</td>${[count(planned),count(planned)-count(pending),count(pending),n,n-w,w].map(x=>`<td>${x}</td>`).join('')}</tr>`:'';}).join('')}</tbody></table></div>
+   <p>สามช่องแรกนับตามกำหนดงาน อีกสามช่องนับตามวันเผยแพร่ รวมโพสต์นอกแผนที่นำเข้าแล้ว</p>
    ${waiting.map(({t})=>`<button class="mk-follow" data-task-id="${esc(t.id)}">${esc(BUS[t.bu].short)} · ${esc(t.title)} · ${esc(t.channel)} ↗</button>`).join('')}</details></section>`;
  }
  function adsBlock(m,p,today,full){
