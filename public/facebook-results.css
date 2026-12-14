@@ -59,3 +59,18 @@
 .fb-candidate .secondary{padding:6px 13px;display:block;margin-top:8px}
 .fb-search summary{color:#235b56;font-size:12px}
 .fb-search[open]{padding:8px;background:#f7f8fa;border-radius:10px}
+
+.fb-scopes:not(:empty){max-height:19vh;overflow:auto;border-block:1px solid #d5e6de;background:#f2f7f5}
+.fb-page{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(155px,1fr) minmax(180px,1fr);align-items:center;gap:14px;padding:9px 22px;color:#43645b}
+.fb-page+.fb-page{border-top:1px solid #d5e6de}
+.fb-page strong{font-size:14px;color:#164e46;overflow-wrap:anywhere}
+.fb-planned{cursor:pointer}
+.fb-planned input{vertical-align:middle;accent-color:#176753;width:16px;height:16px}
+.fb-planned small{margin-left:24px;color:#537369}
+#fb-import .fb-widen{font-size:12px;margin-top:8px;padding:6px 12px;background:#edf7f3;color:#135744}
+@media(max-width:650px){
+ .fb-page{display:flex;align-items:stretch;flex-direction:column;gap:6px;padding:10px 12px}
+ .fb-scopes:not(:empty){max-height:30dvh}
+ .fb-planned br{display:none}
+ .fb-planned small{margin-left:6px}
+}

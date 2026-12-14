@@ -82,7 +82,7 @@ checkCloud().catch(e=>{console.error(e);process.exitCode=1;});
 
 // One-to-one Thai matching without Facebook links.
 const promo={...r,title:'💚 มื้อพิเศษที่สวนอาหาร ริมน้ำสำหรับทุกครอบครัว! #เพจตัวอย่าง',url:'https://www.facebook.com/example/posts/pfbid123'};
-const posted={...t,status:3,postUrl:'',caption:'มื้อพิเศษที่สวนอาหารริมน้ำ สำหรับทุกครอบครัว'};
+const posted={...t,status:3,publishedDate:r.date,postUrl:'',caption:'มื้อพิเศษที่สวนอาหารริมน้ำ สำหรับทุกครอบครัว'};
 const inferred=plan([posted],promo);
 assert.equal(inferred.id,posted.id);
 assert.ok(inferred.auto&&inferred.inferred);
@@ -112,3 +112,42 @@ const manual={...posted,postUrl:'https://www.facebook.com/share/p/opaque/',publi
 const remembered={...manual,facebook:fb.update(manual,promo,day)};
 assert.equal(plan([remembered],promo).auto,true);
 assert.equal(plan([{...remembered,postUrl:'https://www.facebook.com/share/p/new/'}],promo).auto,false);
+
+const businesses=[{short:'ร้าน'},{short:'บ้านโฮม'}];
+const nov={...promo,pageId:'21',postId:'51',page:'บ้านโฮม สวนอาหาร',date:'2026-11-15'};
+const dec={...nov,postId:'52',date:'2026-12-12',url:'https://facebook.com/reel/99'};
+const other={...promo,pageId:'22',postId:'53',page:'ร้านตัวอย่าง',date:'2026-11-27',url:'https://facebook.com/reel/98'};
+const fileRows=[dec,other,nov];
+const task=(id,bu,publishedDate)=>({...posted,id,bu,publishedDate,date:'2026-11-15',caption:''});
+const tasks=[
+ task('start',1,nov.date),task('end',1,dec.date),task('near',1,'2026-11-16'),
+ task('before',1,'2026-11-14'),task('after',1,'2026-12-13'),
+ {...task('cross',0,nov.date),relatedBus:[1],caption:nov.title},
+ task('other',0,other.date),task('no-date',1,''),
+ {...task('wrong-platform',1,nov.date),channel:'TikTok'},
+ {...task('actual',1,nov.date),date:'2027-01-01'}
+];
+const pages=fb.pageScopes(fileRows,tasks,businesses);
+assert.equal(pages.get('21').bu,1);
+assert.equal(pages.get('21').from,nov.date);
+assert.equal(pages.get('21').to,dec.date);
+const scoped=()=>fb.match(fileRows,tasks,tasks,businesses,pages);
+const [last,single,first]=scoped();
+const ids=choices=>Array.from(choices,x=>x.id);
+assert.deepEqual(ids(fb.visibleChoices(last)),['end']);
+assert.deepEqual(ids(fb.visibleChoices(first)),['start','actual']);
+assert.deepEqual(ids(single.choices),['other']);
+first.expanded=true;
+assert.deepEqual(ids(fb.visibleChoices(first)),['start','actual','near','end']);
+assert.ok(first.suggestions.every(s=>s.t.bu===1));
+pages.get('21').planned=true;
+const withPlans=scoped()[2];
+assert.ok(withPlans.choices.some(x=>x.id==='no-date'));
+assert.ok(!withPlans.choices.some(x=>x.id==='before'||x.id==='after'));
+const ambiguous=[{...nov,page:'ร้านบ้านโฮม'}];
+assert.equal(fb.match(ambiguous,tasks,tasks,businesses)[0].choices.length,0);
+const wrong=[{...tasks[3],postUrl:nov.url}];
+assert.ok(fb.match([nov],wrong,wrong,businesses)[0].blocked);
+const linkedElsewhere=[{...tasks[5],postUrl:nov.url}];
+assert.ok(fb.match([nov],linkedElsewhere,linkedElsewhere,businesses)[0].blocked);
+console.log('PASS per-page BU, inclusive published dates, day-first review, manual expansion and optional planned dates');
