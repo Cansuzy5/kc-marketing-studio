@@ -119,16 +119,44 @@ const FacebookResults=(()=>{
   const plausible=(bu||!pageBu.size)&&(same||textScore>=.4||near&&textScore>=.24);
   const strong=same&&bu&&pageBu.size===1&&(strongCaption||strongTitle)
    &&!r.shared&&!t.postUrl&&(t.status===3||t.status===4||cap===1&&body.text.length>=28);
-  return {t,score,strong,plausible,why:reasons.join(' · ')};
+  return {t,day:item.day,score,strong,plausible,why:reasons.join(' · ')};
  }
- function match(rows,all,pool,businesses){
-  const known=new Map(),links=new Map(),pageOwners=new Map();
+ // A page has its own publishing window, independent of the date the CSV was downloaded.
+ function pageScopes(rows,all,businesses){
+  const pages=new Map();
+  for(const r of rows){
+   if(!pages.has(r.pageId))pages.set(r.pageId,{id:r.pageId,name:r.page,from:r.date,to:r.date,bu:null,planned:false});
+   const page=pages.get(r.pageId);
+   if(r.date<page.from)page.from=r.date;
+   if(r.date>page.to)page.to=r.date;
+  }
+  for(const page of pages.values()){
+   const name=clean(page.name);
+   const owners=new Set(all.filter(t=>!t.deleted_at&&t.channel==='Facebook'&&t.facebook?.pageId===page.id&&businesses[t.bu]).map(t=>t.bu));
+   businesses.forEach((b,i)=>{
+    if([b.name,b.short].some(v=>clean(v).length>=3&&name.includes(clean(v))))owners.add(i);
+   });
+   if(owners.size===1)page.bu=[...owners][0];
+  }
+  return pages;
+ }
+ const actual=t=>t.facebook?.published||t.publishedDate||'';
+ const inWindow=(date,page)=>!!date&&date>=page.from&&date<=page.to;
+ const taskDate=t=>actual(t)||t.date||'';
+ function dateLabel(t,rowDate){
+  if(actual(t))return actual(t);
+  return rowDate?rowDate+' (จากไฟล์)':t.date+' (ตามแผน)';
+ }
+ function visibleChoices(p){
+  return p.exact||p.expanded?p.choices:p.choices.filter(t=>taskDate(t)===p.r.date);
+ }
+ function match(rows,all,pool,businesses,pages=pageScopes(rows,all,businesses)){
+  const known=new Map(),links=new Map();
   const add=(map,k,t)=>{if(!k)return;if(!map.has(k))map.set(k,new Set());map.get(k).add(t);};
   for(const t of all){
    if(t.facebook){
     add(known,key(t.facebook),t);
     add(links,canonical(t.facebook.url),t);
-    add(pageOwners,t.facebook.pageId,t.bu);
    }
    add(links,canonical(t.postUrl),t);
   }
@@ -140,9 +168,15 @@ const FacebookResults=(()=>{
    const numeric='/'+r.pageId+'/posts/'+r.postId;
    const exact=[...new Set([...(byId||[]),...(links.get(url)||[]),...(links.get(numeric)||[])])];
    const p={r,choices:[],id:'',checked:false,suggestions:[]};
-   if(!exact.length)return p;
+   const scope=pages.get(r.pageId);
    for(const t of exact)reserved.add(t.id);
+   if(!Number.isInteger(scope?.bu))return {...p,blocked:'เลือก BU ของเพจด้านบนก่อนจับคู่'};
+   if(!exact.length)return p;
    if(exact.some(t=>!allowed.has(t)||t.facebook&&key(t.facebook)!==key(r)))return {...p,blocked:'รหัสหรือลิงก์ขัดกัน หรืออยู่นอกตัวกรอง'};
+   if(exact.some(t=>t.bu!==scope.bu))return {...p,blocked:'ลิงก์หรือรหัสตรงกับงานของ BU อื่น'};
+   // An exact identity provides the CSV publication date if the task has no actual date yet.
+   if(exact.some(t=>!inWindow(actual(t)||r.date,scope)))return {...p,blocked:'วันโพสต์จริงของงานอยู่นอกช่วงในไฟล์'};
+   p.exact=true;
    p.choices=exact;
    if(exact.length===1){
     const t=exact[0],existing=canonical(t.postUrl);
@@ -160,29 +194,32 @@ const FacebookResults=(()=>{
    return p;
   });
   const free=available.filter(t=>!t.facebook&&!reserved.has(t.id)).map(t=>({
-   t,day:Date.parse(t.publishedDate||t.date)/86400000,caption:profile(t.caption),title:profile(t.title)
+   t,day:Date.parse(taskDate(t))/86400000,caption:profile(t.caption),title:profile(t.title)
   }));
   const contenders=new Map();
   for(const p of plans){
    if(p.id&&assigned.get(p.id).size>1)p.blocked='พบหลายโพสต์ตรงกับงานเดียวกัน';
    if(p.blocked||p.choices.length)continue;
-   const r=p.r,page=clean(r.page),owners=new Set(pageOwners.get(r.pageId));
-   businesses.forEach((b,i)=>{
-    if([b.name,b.short].some(v=>clean(v).length>=3&&page.includes(clean(v))))owners.add(i);
-   });
+   const r=p.r,page=pages.get(r.pageId);
+   const owners=new Set([page.bu]);
    const row={r,body:profile(r.title),day:Date.parse(r.date)/86400000};
-   const ranked=free.map(item=>evidence(row,item,owners)).filter(x=>x.plausible).sort((a,b)=>b.score-a.score);
+   // Require ownership, not just a mention of the BU in a shared campaign.
+   const candidates=free.filter(({t})=>t.bu===page.bu&&inWindow(actual(t)||(page.planned?t.date:''),page))
+    .map(item=>evidence(row,item,owners))
+    .sort((a,b)=>Math.abs(a.day-row.day)-Math.abs(b.day-row.day)||b.score-a.score);
+   p.choices=candidates.map(c=>c.t);
+   const ranked=candidates.filter(c=>c.plausible);
    p.suggestions=ranked.slice(0,3);
-   const first=ranked[0],front=new Set(p.suggestions.map(s=>s.t));
-   p.choices=[...front,...free.filter(item=>!front.has(item.t)).map(item=>item.t)];
+   const first=ranked[0];
    p.reason=first?'แนะนำจากข้อมูลในงาน':'ไม่พบคู่ชัดเจน';
    if(!first)continue;
-   // A close runner-up on either side leaves the final choice to the reviewer.
-   for(const candidate of ranked){
+   // Only same-day actual publications can be preselected from text alone.
+   const today=ranked.filter(c=>c.day===row.day);
+   for(const candidate of today){
     if(candidate.score<first.score-12)break;
     add(contenders,candidate.t.id,p);
    }
-   if(first.strong&&(!ranked[1]||first.score-ranked[1].score>=12)){
+   if(first.strong&&actual(first.t)&&(!today[1]||first.score-today[1].score>=12)){
     p.proposed=first;
    }
   }
@@ -197,7 +234,7 @@ const FacebookResults=(()=>{
  function evaluate(p,day){
   const t=p.choices.find(x=>x.id===p.id),r=p.r,old=latest(t);
   if(p.blocked)return {stop:p.blocked};
-  if(!t)return {stop:p.choices.length?'เลือกงานเพื่อจับคู่':'ไม่มีงาน Facebook ที่จับคู่ได้'};
+  if(!t)return {stop:p.choices.length?'เลือกงานเพื่อจับคู่':'ไม่พบงานที่เข้าเงื่อนไข'};
   if(!day||day<r.date)return {stop:'วันที่เก็บยอดอยู่ก่อนวันโพสต์'};
   if(old&&day<old.asOf)return {stop:'ไฟล์เก่ากว่าผลล่าสุด '+old.asOf};
   const entries=Object.entries(r.metrics);
@@ -268,16 +305,15 @@ const FacebookResults=(()=>{
    <div class="fb-tools">
     <label>ไฟล์เนื้อหา Facebook ภาษาไทย · ไม่เกิน 5 MB<input type="file" accept=".csv,text/csv"></label>
     <label>วันที่เก็บยอดในไฟล์<input type="date" required></label>
-    <label>จับคู่กับงานใน BU<select data-scope></select></label>
    </div>
-   <div class="fb-hint">ระบบเลือกคู่ที่ชัดเจนให้ก่อน · ตรวจเพจ วัน และข้อความก่อนยืนยัน · แยกยอดสะสมจาก Ads, Organic และรอบ 3/7 วัน</div>
+   <div class="fb-scopes"></div><div class="fb-hint">เริ่มจากวันเดียวกัน · ขยายได้เฉพาะช่วงโพสต์ของแต่ละเพจ · ยอดสะสมแยกจาก Ads และ Organic</div>
    <div data-summary aria-live="polite"></div>
    <div class="fb-nav" hidden><select aria-label="กรองผลการจับคู่" data-filter><option value="all">ทุกรายการ</option><option value="ready">เลือกแล้ว</option><option value="inferred">จับคู่จากข้อความ</option><option value="review">รอตรวจ / ยังไม่เลือก</option><option value="shared">โพสต์แชร์</option><option value="skip">ข้าม</option></select><button class="secondary" data-prev>‹ ก่อนหน้า</button><span></span><button class="secondary" data-next>ถัดไป ›</button></div>
    <div class="fb-list"></div>
    <div class="dialog-foot"><span role="status" data-note></span><button class="primary" data-save disabled>ยืนยันอัปเดต</button></div>`;
   document.body.append(d);
-  const q=s=>d.querySelector(s),file=q('[type=file]'),day=q('[type=date]'),scope=q('[data-scope]'),note=q('[data-note]'),save=q('[data-save]'),list=q('.fb-list'),filter=q('[data-filter]'),nav=q('.fb-nav');
-  let rows=[],plans=[],page=0,busy=false,token=0;
+  const q=s=>d.querySelector(s),file=q('[type=file]'),day=q('[type=date]'),scope=q('.fb-scopes'),note=q('[data-note]'),save=q('[data-save]'),list=q('.fb-list'),filter=q('[data-filter]'),nav=q('.fb-nav');
+  let rows=[],plans=[],pages=new Map(),page=0,busy=false,token=0;
   const size=10;
   function lock(active){
    busy=active;
@@ -300,20 +336,20 @@ const FacebookResults=(()=>{
   }
   function options(p,query=''){
    const search=norm(query);
-   const matches=p.choices.filter(t=>!search||norm([t.title,t.caption,t.postCode,t.date,t.publishedDate,t.postUrl,t.unit].join(' ')).includes(search));
+   const matches=visibleChoices(p).filter(t=>!search||norm([t.title,t.caption,t.postCode,t.date,t.publishedDate,t.postUrl,t.unit].join(' ')).includes(search));
    const selected=p.choices.find(t=>t.id===p.id);
    const visible=[...new Set([...(selected?[selected]:[]),...matches.slice(0,80)])];
    return '<option value="">เลือกงานที่ตรงกัน ('+matches.length+')</option>'+visible.map(t=>
-    `<option value="${esc(t.id)}" ${t.id===p.id?'selected':''}>${esc([BUS[t.bu]?.short,t.unit,t.publishedDate||t.date,t.title,t.postCode].filter(Boolean).join(' · '))}</option>`).join('');
+    `<option value="${esc(t.id)}" ${t.id===p.id?'selected':''}>${esc([dateLabel(t,p.exact?p.r.date:''),t.unit,t.title,t.postCode].filter(Boolean).join(' · '))}</option>`).join('');
   }
-  function candidate(t,why,action=''){
+  function candidate(t,why,action='',csvDate=''){
    const file=t.files?.find(f=>f.type?.startsWith('image/')&&(f.thumbUrl||f.url));
    const img=file?.thumbUrl||file?.url;
    const preview=img&&/^(https:\/\/|blob:|data:image\/(?:jpeg|png|webp|gif);)/i.test(img)
     ?`<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'';
    return `<div class="fb-candidate">${preview}<div>
     <strong>${esc(t.title)}</strong>
-    <small>${esc([BUS[t.bu]?.short,t.unit,t.publishedDate||t.date,t.postCode].filter(Boolean).join(' · '))}</small>
+    <small>${esc([BUS[t.bu]?.short,t.unit,dateLabel(t,csvDate),t.postCode].filter(Boolean).join(' · '))}</small>
     ${why?`<small class="fb-why">${esc(why)}</small>`:''}
     ${t.caption?`<details><summary>${esc(t.caption.slice(0,82))}</summary>${esc(t.caption)}</details>`:''}
     ${canonical(t.postUrl)?`<a target="_blank" rel="noopener noreferrer" href="${esc(t.postUrl)}">ลิงก์เดิม ↗</a>`:''}
@@ -323,15 +359,18 @@ const FacebookResults=(()=>{
    const {stop,caution}=evaluate(p,day.value),r=p.r,t=p.choices.find(x=>x.id===p.id);
    const box=document.createElement('article');
    box.className='fb-row';
-   const selectable=!p.done&&!p.blocked&&p.choices.length;
-   const status=p.done?'บันทึกแล้ว':p.blocked||p.reason||'ตรวจสอบ';
-   const suggestions=selectable&&!t?p.suggestions.filter(s=>p.choices.includes(s.t)):[];
+   const choices=visibleChoices(p);
+   const selectable=!p.done&&!p.blocked&&choices.length>0;
+   const canExpand=!p.done&&!p.blocked&&!p.exact&&(p.expanded||choices.length<p.choices.length);
+   const status=p.done?'บันทึกแล้ว':p.blocked||(!choices.length?(p.choices.length?'ไม่มีงานวันเดียวกัน':'ไม่พบงานใน BU และช่วงนี้'):p.reason||'ตรวจสอบ');
+   const suggestions=selectable&&!t?p.suggestions.filter(s=>choices.includes(s.t)):[];
    box.innerHTML=`<div class="fb-pair"><div><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.page)} ↗</a> · ${esc(r.time)} ${r.shared?'· แชร์':''}
     <p class="fb-source">${esc(r.title.slice(0,220)||r.postId)}</p>
     <details><summary>ดูข้อความเต็มและรหัสโพสต์</summary>${esc(r.title)}<br>ID ${esc(r.postId)}</details></div>
     <div><b>${esc(status)}</b>
-    ${t?candidate(t,''):suggestions.map(({t,why})=>candidate(t,why,`<button type="button" class="secondary" data-pick="${esc(t.id)}">จับคู่กับงานนี้</button>`)).join('')}
-    ${selectable?`<details class="fb-search" ${!t&&!suggestions.length?'open':''}><summary>${t?'เปลี่ยนคู่ / ยกเลิก':'ค้นหางานเอง'} · ${p.choices.length} งาน</summary>${p.choices.length>1?'<input type="search" placeholder="ชื่อ รหัส วันที่ หรือลิงก์" aria-label="ค้นหางาน">':''}<select aria-label="จับคู่กับงาน">${options(p)}</select></details>`:''}
+    ${t?candidate(t,'','',p.exact?r.date:''):suggestions.map(({t,why})=>candidate(t,why,`<button type="button" class="secondary" data-pick="${esc(t.id)}">จับคู่กับงานนี้</button>`,p.exact?r.date:'')).join('')}
+    ${selectable?`<details class="fb-search" ${!t&&!suggestions.length?'open':''}><summary>${t?'เปลี่ยนคู่ / ยกเลิก':'ค้นหางานเอง'} · ${choices.length} งาน${p.exact?'':p.expanded?' ในช่วงไฟล์':' วันเดียวกัน'}</summary>${choices.length>1?'<input type="search" placeholder="ชื่อ รหัส วันที่ หรือลิงก์" aria-label="ค้นหางาน">':''}<select aria-label="จับคู่กับงาน">${options(p)}</select></details>`:''}
+    ${canExpand?`<button type="button" class="secondary fb-widen" data-widen>${p.expanded?'ดูเฉพาะวันเดียวกัน':'ดูทั้งช่วงในไฟล์ · '+p.choices.length+' งาน'}</button>`:''}
     </div></div>
     ${grid(r.metrics,latest(t)?.metrics)}
     <label class="fb-check"><input type="checkbox" ${p.checked?'checked':''} ${stop||p.done?'disabled':''}>${esc(p.done?'บันทึกแล้ว':stop||(caution?caution+' · ตรวจแล้ว ยืนยันคู่นี้':p.inferred?'ระบบจับคู่ให้แล้ว · ตรวจสอบก่อนยืนยัน':'อัปเดตโพสต์นี้'))}</label>`;
@@ -341,6 +380,12 @@ const FacebookResults=(()=>{
     p.reason=id?'เลือกคู่เอง':'เลือกงานที่ตรงกัน';
     note.textContent='';box.replaceWith(card(p));summary();
    }
+   const widen=box.querySelector('[data-widen]');
+   if(widen)widen.onclick=()=>{
+    p.expanded=!p.expanded;
+    if(!p.expanded&&t&&taskDate(t)!==r.date)pick('');
+    else box.replaceWith(card(p));
+   };
    if(input)input.oninput=()=>sel.innerHTML=options(p,input.value);
    if(sel)sel.onchange=()=>pick(sel.value);
    box.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>pick(b.dataset.pick));
@@ -360,10 +405,40 @@ const FacebookResults=(()=>{
    if(plans.length&&!visible.length)list.textContent='ไม่มีรายการในกลุ่มนี้';
    summary();
   }
-  function preview(){
-   const pool=tasks.filter(t=>scope.value==='all'||contentBus(t).includes(Number(scope.value)));
-   plans=match(rows,tasks,pool,BUS);
+  function buildScopes(){
+   pages=pageScopes(rows,tasks,BUS);
+   scope.replaceChildren();
+   const allowed=typeof KC!=='undefined'&&!KC.demo?new Set(KC.units().map(u=>u.bu_id)):new Set(BUS.map((_,i)=>i));
+   const displayDate=date=>new Date(date+'T12:00:00').toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'numeric'});
+   for(const group of pages.values()){
+    if(group.bu===null&&pages.size===1&&bu!=='all')group.bu=Number(bu);
+    if(!allowed.has(group.bu))group.bu=null;
+    const line=document.createElement('div');
+    line.className='fb-page';
+    line.innerHTML=`<div><strong>${esc(group.name)}</strong><br>วันโพสต์ในไฟล์ · ${displayDate(group.from)}${group.to===group.from?'':' – '+displayDate(group.to)}</div>
+     <label>จับคู่ใน BU เจ้าของงาน<select data-scope><option value="">เลือก BU ของเพจนี้</option>${BUS.map((b,i)=>allowed.has(i)?`<option value="${i}">${esc(b.name)}</option>`:'').join('')}</select></label>
+     <label class="fb-planned"><input type="checkbox" data-planned> รวมงานที่ยังไม่มีวันโพสต์จริง<br><small>ใช้วันตามแผนในช่วงนี้</small></label>`;
+    const select=line.querySelector('select'),planned=line.querySelector('input');
+    select.value=group.bu??'';
+    select.onchange=planned.onchange=e=>{
+     group.bu=select.value===''?null:Number(select.value);
+     group.planned=planned.checked;
+     note.textContent='ตรวจคู่โพสต์อีกครั้งหลังเปลี่ยนตัวกรอง';
+     preview(e.target===select?group.id:null);
+    };
+    scope.append(line);
+   }
+  }
+  function preview(changedPage){
+   const previous=new Map(plans.map(p=>[key(p.r),p]));
+   plans=match(rows,tasks,tasks,BUS,pages);
    for(const p of plans){
+    const old=previous.get(key(p.r));
+    if(old&&old.r.pageId!==changedPage&&old.expanded)p.expanded=true;
+    if(old&&old.r.pageId!==changedPage&&old.id&&p.choices.some(t=>t.id===old.id)&&!p.blocked){
+     Object.assign(p,{id:old.id,auto:old.auto,inferred:old.inferred,checked:old.checked,expanded:old.expanded,reason:old.reason,excluded:old.excluded});
+     continue;
+    }
     const {stop,caution}=evaluate(p,day.value);
     p.checked=!!(p.auto&&!stop&&!caution);
    }
@@ -372,18 +447,16 @@ const FacebookResults=(()=>{
   button.onclick=()=>{
    if(saving||readingFiles||busy)return;
    file.value='';rows=[];plans=[];day.max=day.value=calendarToday();
-   scope.innerHTML='<option value="all">ทุก BU ที่มีสิทธิ์</option>'+BUS.map((b,i)=>`<option value="${i}">${esc(b.name)}</option>`).join('');
-   scope.value=bu;
+   scope.replaceChildren();
    note.textContent='เลือกไฟล์ CSV เพื่อดูผลจับคู่ก่อนบันทึก';
    draw();d.showModal();
   };
   d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
   q('[data-close]').onclick=()=>{if(!busy)d.close();};
-  d.onclose=()=>{token++;rows=[];plans=[];file.value='';list.replaceChildren();};
+  d.onclose=()=>{token++;rows=[];plans=[];file.value='';list.replaceChildren();scope.replaceChildren();pages.clear();};
   q('[data-prev]').onclick=()=>{page--;draw();};
   q('[data-next]').onclick=()=>{page++;draw();};
   filter.onchange=()=>{page=0;draw();};
-  scope.onchange=()=>{note.textContent='ตรวจคู่โพสต์อีกครั้งหลังเปลี่ยน BU';preview();};
   day.onchange=()=>{
    note.textContent='';
    for(const p of plans){
@@ -394,7 +467,7 @@ const FacebookResults=(()=>{
   };
   file.onchange=async()=>{
    const f=file.files[0],run=++token;
-   rows=[];plans=[];draw();note.textContent='';
+   rows=[];plans=[];pages.clear();scope.replaceChildren();draw();note.textContent='';
    if(!f)return;
    lock(true);
    try{
@@ -402,8 +475,8 @@ const FacebookResults=(()=>{
     note.textContent='กำลังตรวจไฟล์…';
     const parsed=parse(new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer()));
     if(run!==token||!d.open)return;
-    rows=parsed;
-    note.textContent='ตรวจวันที่ดึงไฟล์ (เริ่มต้นวันนี้) และคู่โพสต์ · ยอดเดิม → ใหม่';
+    rows=parsed;buildScopes();
+    note.textContent=[...pages.values()].some(g=>g.bu===null)?'กรุณาเลือก BU ให้เพจที่ยังจับคู่ไม่ได้':'ตรวจวันที่เก็บยอดและงานที่เลือกไว้ก่อนยืนยัน';
    }catch(e){note.textContent=e instanceof TypeError?'ใช้ CSV ต้นฉบับที่เข้ารหัส UTF-8':e.message;}
    finally{lock(false);preview();}
   };
@@ -445,5 +518,5 @@ const FacebookResults=(()=>{
    }
   };
  }
- return {parse,canonical,match,evaluate,update,latest,posts,totals,setup,editor,panel};
+ return {parse,canonical,pageScopes,visibleChoices,match,evaluate,update,latest,posts,totals,setup,editor,panel};
 })();
