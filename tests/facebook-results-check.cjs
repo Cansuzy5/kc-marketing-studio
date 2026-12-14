@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
-const ctx={URL};
+const ctx={URL,crypto:require('node:crypto').webcrypto,TextEncoder};
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync('public/facebook-results.js','utf8')+'\nthis.fb=FacebookResults;',ctx);
 const fb=ctx.fb;
@@ -151,3 +151,61 @@ assert.ok(fb.match([nov],wrong,wrong,businesses)[0].blocked);
 const linkedElsewhere=[{...tasks[5],postUrl:nov.url}];
 assert.ok(fb.match([nov],linkedElsewhere,linkedElsewhere,businesses)[0].blocked);
 console.log('PASS per-page BU, inclusive published dates, day-first review, manual expansion and optional planned dates');
+
+async function checkOffPlan(){
+ const scope={id:r.pageId,bu:0,units:['A','B'],defaultUnit:'A'};
+ const p={r,creating:true,newTitle:fb.defaultTitle(r),unitOverride:'B'};
+ const item=await fb.createTask(p,scope,day,[]);
+ assert.equal(item.title,'ข้อความ, "ไทย"');
+ assert.equal(item.caption,r.title);
+ assert.equal(item.unit,'B');
+ assert.equal(item.status,3);
+ assert.equal(item.date,r.date);
+ assert.equal(item.publishedDate,r.date);
+ assert.equal(item.channel,'Facebook');
+ assert.equal(item.postUrl,r.url);
+ assert.equal(item.facebookImport.time,r.time);
+ assert.equal(item.facebook.history.length,1);
+ assert.equal(fb.latest(item).metrics.views,100);
+ assert.equal(item.ads.enabled,false);
+ assert.equal(item.organic.views,undefined);
+ assert.equal((await fb.createTask({...p,unitOverride:'A'},scope,day,[])).id,item.id);
+ assert.equal(fb.canCreate(plan([item])),false);
+ assert.equal(fb.canCreate(plan([t])),false);
+ assert.equal(plan([item]).auto,true);
+ assert.ok(fb.evaluate(plan([item]),day).stop);
+ const higher=parse(row.replace('100,80','145,100'));
+ const again=plan([item],higher);
+ assert.equal(again.id,item.id);
+ const updated=fb.update(item,higher,'2026-12-13');
+ assert.equal(updated.history.length,2);
+ assert.equal(updated.history[1].metrics.views,145);
+ await assert.rejects(fb.createTask(p,scope,day,[item]),/พบโพสต์/);
+ await assert.rejects(fb.createTask(p,scope,day,[t]),/พบโพสต์/);
+ await assert.rejects(fb.createTask({...p,exact:true},scope,day,[]),/ตรวจ BU/);
+ await assert.rejects(fb.createTask({...p,unitOverride:'C'},scope,day,[]),/หน่วยงาน/);
+ await assert.rejects(fb.createTask(p,scope,'2026-11-25',[]),/วันโพสต์/);
+ const state={tasks:[],URLSearchParams,location:{search:''},FacebookResults:fb,adDefaults:x=>x};
+ let inserts=0,fail=false;
+ state.query={
+  from(table){assert.equal(table,'content_items');return this;},
+  insert(value){inserts++;assert.equal(value.unit_id,'unitB');assert.equal(value.payload.facebook.postId,r.postId);this.value=value;return this;},
+  select(){return this;},
+  async single(){return fail?{error:{code:'23505'}}:{data:{...this.value,version:1}};}
+ };
+ vm.createContext(state);
+ const code=fs.readFileSync('public/cloud.js','utf8').replace('return {demo,boot,save,','member={active:true,user_id:"u"};units=[{bu_id:0,name:"B",id:"unitB"}];client=query;return {demo,boot,save,');
+ vm.runInContext(code+'\nthis.cloud=KC;',state);
+ await assert.rejects(state.cloud.insertFacebook({...item,unit:'A'}),/สิทธิ์/);
+ fail=true;
+ await assert.rejects(state.cloud.insertFacebook(item),/อยู่แล้ว/);
+ assert.equal(state.tasks.length,0);
+ fail=false;
+ await state.cloud.insertFacebook(item);
+ assert.equal(state.tasks.length,1);
+ assert.equal(state.tasks[0].version,1);
+ await assert.rejects(state.cloud.insertFacebook(item),/อยู่แล้ว/);
+ assert.equal(inserts,2);
+ console.log('PASS off-plan insert, first metrics, unit checks, conflicts, re-import and subsequent update');
+}
+checkOffPlan().catch(e=>{console.error(e);process.exitCode=1;});

@@ -65,7 +65,7 @@ const FacebookResults=(()=>{
    const fail=msg=>{throw Error('รายการ '+(i+1)+' · '+msg);};
    if(cells.length!==header.length)fail('คอลัมน์ไม่ครบ');
    if(!/^(อายุการใช้งาน|lifetime)$/i.test(get('วันที่')))fail('เลือกยอดสะสมตลอดอายุโพสต์เท่านั้น');
-   const r={pageId:get('ID เพจ'),postId:get('ID โพสต์'),page:get('ชื่อเพจ'),url:get('ลิงก์ถาวร'),time:get('เวลาที่เผยแพร่'),title:get('ชื่อ')||get('คำอธิบาย'),metrics:{}};
+   const r={pageId:get('ID เพจ'),postId:get('ID โพสต์'),page:get('ชื่อเพจ'),url:get('ลิงก์ถาวร'),time:get('เวลาที่เผยแพร่'),title:get('ชื่อ')||get('คำอธิบาย'),caption:get('คำอธิบาย'),format:get('ประเภทโพสต์'),metrics:{}};
    if(!/^\d{1,32}$/.test(r.pageId)||!/^\d{1,32}$/.test(r.postId)||!r.page)fail('รหัสเพจหรือโพสต์ไม่ครบ กรุณาใช้ CSV ต้นฉบับ');
    if(!canonical(r.url)||r.url.length>2048)fail('ตรวจลิงก์ถาวร Facebook');
    if(ids.has(key(r))||urls.has(canonical(r.url)))fail('มีโพสต์ซ้ำในไฟล์ กรุณาตรวจสอบ');
@@ -171,6 +171,7 @@ const FacebookResults=(()=>{
    const scope=pages.get(r.pageId);
    for(const t of exact)reserved.add(t.id);
    if(!Number.isInteger(scope?.bu))return {...p,blocked:'เลือก BU ของเพจด้านบนก่อนจับคู่'};
+   if(!exact.length&&all.some(t=>t.postCode===postCode(r)))return {...p,blocked:'รหัสงานนี้มีอยู่แล้ว กรุณาตรวจสอบลิงก์ก่อนจับคู่'};
    if(!exact.length)return p;
    if(exact.some(t=>!allowed.has(t)||t.facebook&&key(t.facebook)!==key(r)))return {...p,blocked:'รหัสหรือลิงก์ขัดกัน หรืออยู่นอกตัวกรอง'};
    if(exact.some(t=>t.bu!==scope.bu))return {...p,blocked:'ลิงก์หรือรหัสตรงกับงานของ BU อื่น'};
@@ -250,6 +251,51 @@ const FacebookResults=(()=>{
   return {pageId:r.pageId,postId:r.postId,page:r.page,url:r.url,published:r.date,shared:r.shared,pairedLink:canonical(t.postUrl),pairedDate:t.publishedDate||'',history:[...history,snapshot]};
  }
 
+ const postCode=r=>'FB-'+key(r);
+ const clip=(s,n)=>String(s||'').slice(0,n).replace(/[\uD800-\uDBFF]$/,'');
+ function defaultTitle(r){
+  const line=(r.title||'').trim().split(/\r?\n/)[0].replace(/\s+/g,' ');
+  return clip(line||r.page+' · '+r.date+' · '+r.postId,140);
+ }
+ // Same ID across users, imports and branches of the business. Concurrent inserts
+ // are resolved by the existing content_items primary key, never an upsert.
+ async function taskId(r){
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('kc-facebook-post-v1:'+key(r)));
+  const h=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+  return h.slice(0,8)+'-'+h.slice(8,12)+'-8'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);
+ }
+ function samePost(t,r){
+  if(t.facebook&&key(t.facebook)===key(r)||t.postCode===postCode(r))return true;
+  const url=canonical(r.url),numeric='/'+r.pageId+'/posts/'+r.postId;
+  return [t.postUrl,t.facebook?.url].some(u=>{
+   const path=canonical(u);
+   return !!path&&(path===url||path===numeric);
+  });
+ }
+ const canCreate=p=>!p.done&&!p.blocked&&!p.exact;
+ const newUnit=(p,scope)=>p.unitOverride||scope?.defaultUnit||'';
+ function creationError(p,scope,day){
+  if(!canCreate(p)||!Number.isInteger(scope?.bu)||scope.id!==p.r.pageId)return 'ตรวจ BU และรหัสโพสต์ก่อนสร้างงาน';
+  if(!day||day<p.r.date)return 'วันที่เก็บยอดอยู่ก่อนวันโพสต์';
+  if(!scope.units.includes(newUnit(p,scope)))return 'เลือกหน่วยงานสำหรับโพสต์ใหม่';
+  if(!p.newTitle?.trim()||p.newTitle.length>140)return 'กรอกชื่องานไม่เกิน 140 ตัวอักษร';
+  return '';
+ }
+ async function createTask(p,scope,day,current){
+  const error=creationError(p,scope,day);
+  if(error)throw Error(error);
+  const r=p.r,id=await taskId(r);
+  if(current.some(t=>t.id===id||samePost(t,r)))throw Error('พบโพสต์นี้ในระบบแล้ว กรุณาโหลดข้อมูลล่าสุด');
+  const task={
+   id,bu:scope.bu,unit:newUnit(p,scope),title:p.newTitle.trim(),caption:clip(r.caption||r.title,8000),
+   date:r.date,publishedDate:r.date,status:3,channel:'Facebook',postUrl:r.url,
+   postCode:postCode(r),contentCode:'KC-'+postCode(r),format:clip(r.format,80),owner:'',campaign:'',
+   relatedBus:[scope.bu],relatedUnits:'',files:[],art:'new',sample:false,organic:{},ads:{enabled:false,phase:'วางแผน'},
+   facebookImport:{unplanned:true,time:r.time,sourceTitle:r.title,description:r.caption||''}
+  };
+  task.facebook=update(task,r,day);
+  return task;
+ }
  const compact={...labels,seconds:'ดูรวม (วิ.)',average:'เฉลี่ย (วิ.)',clicks:'คลิก',comments:'คอมเมนต์'};
  function grid(metrics,old){
   return '<div class="fb-grid">'+keys.filter(k=>k in metrics||old&&k in old).map(k=>
@@ -259,7 +305,7 @@ const FacebookResults=(()=>{
   document.getElementById('fb-history')?.remove();
   if(!latest(t))return;
   const f=t.facebook;
-  const html=`<section id="fb-history" class="fb-box"><h3>Facebook · ยอดสะสม</h3>
+  const html=`<section id="fb-history" class="fb-box"><h3>Facebook · ยอดสะสม${t.facebookImport?.unplanned?' · โพสต์นอกแผน':''}</h3>
    <a href="${esc(canonical(f.url)?f.url:'#')}" target="_blank" rel="noopener noreferrer">${esc(f.page)} ↗</a> · ${esc(f.postId)}
    <p>เผยแพร่ ${esc(f.published)} · เก็บยอดล่าสุด ${esc(latest(t).asOf)}</p>
    ${grid(latest(t).metrics)}
@@ -305,14 +351,19 @@ const FacebookResults=(()=>{
    <div class="fb-tools">
     <label>ไฟล์เนื้อหา Facebook ภาษาไทย · ไม่เกิน 5 MB<input type="file" accept=".csv,text/csv"></label>
     <label>วันที่เก็บยอดในไฟล์<input type="date" required></label>
+    <label>วิธีนำเข้า<select data-import-mode>
+     <option value="mixed">อัปเดตและสร้างใหม่ในไฟล์เดียว</option>
+     <option value="update">อัปเดตยอดงานเดิมเท่านั้น</option>
+     <option value="new">สร้างใหม่เฉพาะโพสต์ที่ยังไม่มีคู่</option>
+    </select></label>
    </div>
-   <div class="fb-scopes"></div><div class="fb-hint">เริ่มจากวันเดียวกัน · ขยายได้เฉพาะช่วงโพสต์ของแต่ละเพจ · ยอดสะสมแยกจาก Ads และ Organic</div>
+   <div class="fb-scopes"></div><div class="fb-hint">เลือกอัปเดตงานเดิมหรือสร้างโพสต์นอกแผนได้ในไฟล์เดียว · สร้างเฉพาะในระบบ ไม่มีการโพสต์ซ้ำบน Facebook</div>
    <div data-summary aria-live="polite"></div>
-   <div class="fb-nav" hidden><select aria-label="กรองผลการจับคู่" data-filter><option value="all">ทุกรายการ</option><option value="ready">เลือกแล้ว</option><option value="inferred">จับคู่จากข้อความ</option><option value="review">รอตรวจ / ยังไม่เลือก</option><option value="shared">โพสต์แชร์</option><option value="skip">ข้าม</option></select><button class="secondary" data-prev>‹ ก่อนหน้า</button><span></span><button class="secondary" data-next>ถัดไป ›</button></div>
+   <div class="fb-nav" hidden><select aria-label="กรองผลการจับคู่" data-filter><option value="all">ทุกรายการ</option><option value="ready">เลือกแล้ว</option><option value="updates">อัปเดตงานเดิม</option><option value="unmatched">ยังไม่มีคู่</option><option value="create">สร้างโพสต์ใหม่</option><option value="inferred">จับคู่จากข้อความ</option><option value="review">รอตรวจ / ยังไม่เลือก</option><option value="shared">โพสต์แชร์</option><option value="skip">ข้าม</option></select><button class="secondary" type="button" data-bulk hidden></button><button class="secondary" data-prev>‹ ก่อนหน้า</button><span></span><button class="secondary" data-next>ถัดไป ›</button></div>
    <div class="fb-list"></div>
    <div class="dialog-foot"><span role="status" data-note></span><button class="primary" data-save disabled>ยืนยันอัปเดต</button></div>`;
   document.body.append(d);
-  const q=s=>d.querySelector(s),file=q('[type=file]'),day=q('[type=date]'),scope=q('.fb-scopes'),note=q('[data-note]'),save=q('[data-save]'),list=q('.fb-list'),filter=q('[data-filter]'),nav=q('.fb-nav');
+  const q=s=>d.querySelector(s),file=q('[type=file]'),day=q('[type=date]'),scope=q('.fb-scopes'),mode=q('[data-import-mode]'),note=q('[data-note]'),save=q('[data-save]'),list=q('.fb-list'),filter=q('[data-filter]'),nav=q('.fb-nav');
   let rows=[],plans=[],pages=new Map(),page=0,busy=false,token=0;
   const size=10;
   function lock(active){
@@ -320,19 +371,53 @@ const FacebookResults=(()=>{
    d.querySelectorAll('input,button,select').forEach(el=>el.disabled=active);
    save.disabled=true;
   }
+  // The import mode restricts writes as well as the preview. The list filter only changes visibility.
+  function inMode(p){
+   if(mode.value==='new')return p.creating||(!p.id&&!p.exact&&!p.blocked&&!p.done);
+   if(mode.value==='update')return !p.creating;
+   return true;
+  }
+  function chosen(){return plans.filter(p=>inMode(p)&&p.checked);}
   function group(p){
-   if(p.done||p.blocked||!p.choices.length||p.id&&evaluate(p,day.value).stop)return 'skip';
+   if(p.done||p.blocked||!p.creating&&p.id&&evaluate(p,day.value).stop)return 'skip';
    return p.checked?'ready':'review';
   }
+  function eligible(p){
+   return mode.value!=='update'&&canCreate(p)&&!p.creating&&!p.id&&!p.r.shared&&!p.suggestions.length&&!p.excluded
+    &&!p.possiblePlan&&p.r.date<=day.value;
+  }
+  function startCreate(p){
+   p.creating=true;p.checked=true;p.excluded=false;
+   p.newTitle??=defaultTitle(p.r);
+  }
   function summary(){
-   const count=k=>plans.filter(p=>group(p)===k).length;
-   const ready=count('ready');
-   const conflict=new Set(plans.filter(p=>p.checked).map(p=>p.id)).size!==ready;
-   q('[data-summary]').textContent=plans.length?`${plans.length} โพสต์  ·  เลือกแล้ว ${ready}  ·  รอตรวจ ${count('review')}  ·  ข้าม/เสร็จ ${count('skip')}  ·  จับคู่จากข้อความ ${plans.filter(p=>p.inferred).length}`:'';
-   save.disabled=busy||!ready||conflict||!day.value||!day.validity.valid;
-   save.textContent='ยืนยันอัปเดต '+ready+' โพสต์'+(ready&&day.value?' · '+day.value:'');
+   const selected=chosen(),creating=selected.filter(p=>p.creating);
+   const updates=selected.filter(p=>!p.creating);
+   const conflict=new Set(updates.map(p=>p.id)).size!==updates.length;
+   const error=creating.map(p=>creationError(p,pages.get(p.r.pageId),day.value)).find(Boolean);
+   const count=k=>plans.filter(p=>inMode(p)&&group(p)===k).length;
+   q('[data-summary]').textContent=plans.length?`${plans.filter(inMode).length} / ${plans.length} โพสต์  ·  อัปเดต ${updates.length}  ·  สร้างใหม่ ${creating.length}  ·  รอตรวจ ${count('review')}  ·  ข้าม/เสร็จ ${count('skip')}`:'';
+   const bulk=q('[data-bulk]'),n=plans.filter(eligible).length;
+   bulk.hidden=!n||filter.value!=='all';bulk.textContent='＋ เลือกสร้างงานที่ไม่พบคู่ '+n+' โพสต์';
+   save.disabled=busy||!selected.length||conflict||!!error||!day.value||!day.validity.valid||updates.some(p=>evaluate(p,day.value).stop);
+   save.textContent='ยืนยันบันทึก '+selected.length+' โพสต์'+(selected.length?' · '+day.value:'');
    if(conflict)note.textContent='เลือกงานเดิมซ้ำ กรุณาเลือกเพียงหนึ่งโพสต์ต่องาน';
+   else if(error)note.textContent=error;
    else if(!day.validity.valid&&plans.length)note.textContent='ตรวจวันที่เก็บยอด ต้องไม่เกินวันนี้';
+  }
+  function unitOptions(group,selected,placeholder){
+   return `<option value="">${esc(placeholder)}</option>`+group.units.map(u=>`<option value="${esc(u)}" ${selected===u?'selected':''}>${esc(u)}</option>`).join('');
+  }
+  function creationPanel(p){
+   const group=pages.get(p.r.pageId);
+   return `<div class="fb-create-fields">
+    <strong>สร้างงานนอกแผน · เผยแพร่แล้ว</strong>
+    <small>${esc(BUS[group.bu].short)} · ${esc(p.r.date)} · บันทึกแคปชัน ลิงก์ และยอดสะสม</small>
+    ${p.id||p.suggestions.length||p.possiblePlan?'<p>มีงานใกล้เคียง กรุณาตรวจว่าคนละโพสต์ก่อนสร้าง</p>':''}
+    <label>ชื่องาน<input data-new-title type="text" maxlength="140" value="${esc(p.newTitle)}"></label>
+    <label>หน่วยงาน<select data-new-unit>${unitOptions(group,p.unitOverride,group.defaultUnit?'ตามเพจ · '+group.defaultUnit:'เลือกหน่วยงาน')}</select></label>
+    <button class="secondary" type="button" data-back>ยกเลิกการสร้างงานนี้</button>
+   </div>`;
   }
   function options(p,query=''){
    const search=norm(query);
@@ -356,25 +441,35 @@ const FacebookResults=(()=>{
     ${action}</div></div>`;
   }
   function card(p){
-   const {stop,caution}=evaluate(p,day.value),r=p.r,t=p.choices.find(x=>x.id===p.id);
+   const r=p.r,t=p.creating?null:p.choices.find(x=>x.id===p.id);
+   const {stop,caution}=p.creating?{}:mode.value==='new'?{stop:'กดสร้างโพสต์นอกแผนเพื่อเลือกงานนี้'}:evaluate(p,day.value);
    const box=document.createElement('article');
    box.className='fb-row';
    const choices=visibleChoices(p);
-   const selectable=!p.done&&!p.blocked&&choices.length>0;
-   const canExpand=!p.done&&!p.blocked&&!p.exact&&(p.expanded||choices.length<p.choices.length);
+   const selectable=mode.value!=='new'&&!p.done&&!p.blocked&&choices.length>0;
+   const canExpand=mode.value!=='new'&&!p.done&&!p.blocked&&!p.exact&&(p.expanded||choices.length<p.choices.length);
    const status=p.done?'บันทึกแล้ว':p.blocked||(!choices.length?(p.choices.length?'ไม่มีงานวันเดียวกัน':'ไม่พบงานใน BU และช่วงนี้'):p.reason||'ตรวจสอบ');
    const suggestions=selectable&&!t?p.suggestions.filter(s=>choices.includes(s.t)):[];
    box.innerHTML=`<div class="fb-pair"><div><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.page)} ↗</a> · ${esc(r.time)} ${r.shared?'· แชร์':''}
     <p class="fb-source">${esc(r.title.slice(0,220)||r.postId)}</p>
     <details><summary>ดูข้อความเต็มและรหัสโพสต์</summary>${esc(r.title)}<br>ID ${esc(r.postId)}</details></div>
-    <div><b>${esc(status)}</b>
+    <div>${p.creating&&!p.done?creationPanel(p):`<b>${esc(p.done&&p.creating?'สร้างงานแล้ว · '+p.newTitle:status)}</b>
     ${t?candidate(t,'','',p.exact?r.date:''):suggestions.map(({t,why})=>candidate(t,why,`<button type="button" class="secondary" data-pick="${esc(t.id)}">จับคู่กับงานนี้</button>`,p.exact?r.date:'')).join('')}
     ${selectable?`<details class="fb-search" ${!t&&!suggestions.length?'open':''}><summary>${t?'เปลี่ยนคู่ / ยกเลิก':'ค้นหางานเอง'} · ${choices.length} งาน${p.exact?'':p.expanded?' ในช่วงไฟล์':' วันเดียวกัน'}</summary>${choices.length>1?'<input type="search" placeholder="ชื่อ รหัส วันที่ หรือลิงก์" aria-label="ค้นหางาน">':''}<select aria-label="จับคู่กับงาน">${options(p)}</select></details>`:''}
     ${canExpand?`<button type="button" class="secondary fb-widen" data-widen>${p.expanded?'ดูเฉพาะวันเดียวกัน':'ดูทั้งช่วงในไฟล์ · '+p.choices.length+' งาน'}</button>`:''}
+    ${mode.value!=='update'&&canCreate(p)?'<button type="button" class="secondary fb-new" data-create>＋ สร้างโพสต์นอกแผนพร้อมยอด</button>':''}`}
     </div></div>
     ${grid(r.metrics,latest(t)?.metrics)}
-    <label class="fb-check"><input type="checkbox" ${p.checked?'checked':''} ${stop||p.done?'disabled':''}>${esc(p.done?'บันทึกแล้ว':stop||(caution?caution+' · ตรวจแล้ว ยืนยันคู่นี้':p.inferred?'ระบบจับคู่ให้แล้ว · ตรวจสอบก่อนยืนยัน':'อัปเดตโพสต์นี้'))}</label>`;
-   const sel=box.querySelector('select'),input=box.querySelector('[type=search]');
+    <label class="fb-check"><input type="checkbox" ${p.checked?'checked':''} ${stop||p.done?'disabled':''}>${esc(p.done?'บันทึกแล้ว':p.creating?'สร้างโพสต์นี้พร้อมยอด Facebook':stop||(caution?caution+' · ตรวจแล้ว ยืนยันคู่นี้':p.inferred?'ระบบจับคู่ให้แล้ว · ตรวจสอบก่อนยืนยัน':'อัปเดตโพสต์นี้'))}</label>`;
+   const sel=box.querySelector('.fb-search select'),input=box.querySelector('[type=search]');
+   const change=()=>{note.textContent='';box.replaceWith(card(p));summary();};
+   const create=box.querySelector('[data-create]'),back=box.querySelector('[data-back]');
+   if(create)create.onclick=()=>{startCreate(p);change();};
+   if(back){
+    back.onclick=()=>{p.creating=false;p.checked=false;p.excluded=true;change();};
+    box.querySelector('[data-new-title]').oninput=e=>{p.newTitle=e.target.value;note.textContent='';summary();};
+    box.querySelector('[data-new-unit]').onchange=e=>{p.unitOverride=e.target.value;note.textContent='';summary();};
+   }
    function pick(id){
     p.id=id;p.checked=false;p.auto=false;p.inferred=false;
     p.reason=id?'เลือกคู่เอง':'เลือกงานที่ตรงกัน';
@@ -393,7 +488,18 @@ const FacebookResults=(()=>{
    return box;
   }
   function draw(){
-   const visible=plans.filter(p=>filter.value==='all'||(filter.value==='shared'?p.r.shared:filter.value==='inferred'?p.inferred:group(p)===filter.value));
+   const visible=plans.filter(p=>{
+    if(!inMode(p))return false;
+    switch(filter.value){
+     case 'all':return true;
+     case 'shared':return p.r.shared;
+     case 'inferred':return p.inferred&&!p.creating;
+     case 'updates':return !!p.id&&!p.creating&&!p.done&&!p.blocked;
+     case 'unmatched':return !p.id&&!p.creating&&canCreate(p);
+     case 'create':return p.creating;
+     default:return group(p)===filter.value;
+    }
+   });
    const pages=Math.max(1,Math.ceil(visible.length/size));
    page=Math.min(pages-1,Math.max(0,page));
    nav.hidden=!plans.length;
@@ -402,7 +508,7 @@ const FacebookResults=(()=>{
    nav.querySelector('span').textContent=(page+1)+' / '+pages;
    list.replaceChildren(...visible.slice(page*size,(page+1)*size).map(card));
    list.scrollTop=0;
-   if(plans.length&&!visible.length)list.textContent='ไม่มีรายการในกลุ่มนี้';
+   if(plans.length&&!visible.length)list.textContent=mode.value==='new'&&plans.some(p=>p.blocked)?'ไม่มีรายการสร้างใหม่ที่พร้อมใช้ กรุณาตรวจ BU และรายการที่ติดปัญหาในโหมดรวม':'ไม่มีรายการในกลุ่มนี้';
    summary();
   }
   function buildScopes(){
@@ -417,11 +523,21 @@ const FacebookResults=(()=>{
     line.className='fb-page';
     line.innerHTML=`<div><strong>${esc(group.name)}</strong><br>วันโพสต์ในไฟล์ · ${displayDate(group.from)}${group.to===group.from?'':' – '+displayDate(group.to)}</div>
      <label>จับคู่ใน BU เจ้าของงาน<select data-scope><option value="">เลือก BU ของเพจนี้</option>${BUS.map((b,i)=>allowed.has(i)?`<option value="${i}">${esc(b.name)}</option>`:'').join('')}</select></label>
+     <label>หน่วยงานเริ่มต้นของงานใหม่<select data-default-unit></select></label>
      <label class="fb-planned"><input type="checkbox" data-planned> รวมงานที่ยังไม่มีวันโพสต์จริง<br><small>ใช้วันตามแผนในช่วงนี้</small></label>`;
     const select=line.querySelector('select'),planned=line.querySelector('input');
-    select.value=group.bu??'';
+    const defaultUnit=line.querySelector('[data-default-unit]');
+    function syncUnits(){
+     const b=BUS[group.bu];
+     group.units=!b?[]:typeof KC!=='undefined'&&!KC.demo?KC.units().filter(u=>u.bu_id===group.bu).map(u=>u.name):(b.units.length?b.units:['ระดับ BU']);
+     group.defaultUnit=group.units.length===1?group.units[0]:'';
+     defaultUnit.innerHTML=unitOptions(group,group.defaultUnit,'เลือกเมื่อสร้างงานใหม่');
+    }
+    defaultUnit.onchange=()=>{group.defaultUnit=defaultUnit.value;note.textContent='';draw();};
+    select.value=group.bu??'';syncUnits();
     select.onchange=planned.onchange=e=>{
      group.bu=select.value===''?null:Number(select.value);
+     if(e.target===select)syncUnits();
      group.planned=planned.checked;
      note.textContent='ตรวจคู่โพสต์อีกครั้งหลังเปลี่ยนตัวกรอง';
      preview(e.target===select?group.id:null);
@@ -434,6 +550,12 @@ const FacebookResults=(()=>{
    plans=match(rows,tasks,tasks,BUS,pages);
    for(const p of plans){
     const old=previous.get(key(p.r));
+    const owner=pages.get(p.r.pageId)?.bu;
+    p.possiblePlan=tasks.some(t=>t.bu===owner&&t.channel==='Facebook'&&!t.deleted_at&&t.status!==5&&!t.facebook&&!actual(t)&&t.date===p.r.date);
+    if(old?.creating&&old.r.pageId!==changedPage&&canCreate(p)){
+     Object.assign(p,{creating:true,checked:old.checked,newTitle:old.newTitle,unitOverride:old.unitOverride,excluded:old.excluded});
+     continue;
+    }
     if(old&&old.r.pageId!==changedPage&&old.expanded)p.expanded=true;
     if(old&&old.r.pageId!==changedPage&&old.id&&p.choices.some(t=>t.id===old.id)&&!p.blocked){
      Object.assign(p,{id:old.id,auto:old.auto,inferred:old.inferred,checked:old.checked,expanded:old.expanded,reason:old.reason,excluded:old.excluded});
@@ -446,7 +568,7 @@ const FacebookResults=(()=>{
   }
   button.onclick=()=>{
    if(saving||readingFiles||busy)return;
-   file.value='';rows=[];plans=[];day.max=day.value=calendarToday();
+   mode.value='mixed';file.value='';rows=[];plans=[];day.max=day.value=calendarToday();
    scope.replaceChildren();
    note.textContent='เลือกไฟล์ CSV เพื่อดูผลจับคู่ก่อนบันทึก';
    draw();d.showModal();
@@ -456,11 +578,25 @@ const FacebookResults=(()=>{
   d.onclose=()=>{token++;rows=[];plans=[];file.value='';list.replaceChildren();scope.replaceChildren();pages.clear();};
   q('[data-prev]').onclick=()=>{page--;draw();};
   q('[data-next]').onclick=()=>{page++;draw();};
+  mode.onchange=()=>{
+   page=0;filter.value='all';
+   note.textContent=mode.value==='new'?'รอบนี้บันทึกเฉพาะงานใหม่ที่เลือก':mode.value==='update'?'รอบนี้อัปเดตเฉพาะงานเดิม':'ตรวจยอดอัปเดตและจำนวนงานใหม่ก่อนยืนยัน';
+   draw();
+  };
   filter.onchange=()=>{page=0;draw();};
+  q('[data-bulk]').onclick=()=>{
+   if(busy)return;
+   const group=plans.filter(eligible);
+   for(const p of group)startCreate(p);
+   page=0;filter.value='create';
+   note.textContent='ตรวจรายการสร้างใหม่และหน่วยงานก่อนยืนยัน · เว้นโพสต์แชร์และงานใกล้เคียงไว้ให้ตรวจเอง';
+   draw();
+  };
   day.onchange=()=>{
    note.textContent='';
    for(const p of plans){
     const {stop,caution}=evaluate(p,day.value);
+    if(!p.done&&p.creating)continue;
     p.checked=!!(!p.done&&!p.excluded&&p.auto&&!stop&&!caution);
    }
    draw();
@@ -482,14 +618,27 @@ const FacebookResults=(()=>{
   };
   save.onclick=async()=>{
    if(busy||saving||save.disabled)return;
-   const selected=plans.filter(p=>p.checked);
-   if(!selected.length||new Set(selected.map(p=>p.id)).size!==selected.length)return;
+   const selected=chosen();
+   const updates=selected.filter(p=>!p.creating);
+   if(!selected.length||new Set(updates.map(p=>p.id)).size!==updates.length)return;
    const run=token,date=day.value;
    saving=true;lock(true);
-   let success=0,problem='';
+   let success=0,created=0,problem='';
    try{
     for(const p of selected){
      if(!d.open||run!==token)break;
+     if(p.creating){
+      note.textContent='กำลังสร้างโพสต์ '+(success+1)+' / '+selected.length;
+      const fresh=await createTask(p,pages.get(p.r.pageId),date,tasks);
+      if(!d.open||run!==token)break;
+      if(typeof KC!=='undefined'&&!KC.demo)await KC.insertFacebook(fresh);
+      else{
+       const next=[fresh,...tasks];
+       await persist(next);tasks=next;
+      }
+      p.checked=false;p.done=true;p.id=fresh.id;success++;created++;
+      continue;
+     }
      const {t,stop}=evaluate(p,date);
      if(stop||!t||tasks.find(x=>x.id===p.id)!==t)throw Error('งานเปลี่ยนแล้ว กรุณาโหลดข้อมูลล่าสุด');
      note.textContent=`กำลังบันทึก ${success+1} / ${selected.length}`;
@@ -512,11 +661,12 @@ const FacebookResults=(()=>{
     saving=false;lock(false);
     if(d.open&&run===token){
      if(success)render();
+     if(success&&!problem){filter.value='all';page=0;}
      draw();
-     note.textContent=`บันทึกแล้ว ${success} จาก ${selected.length} โพสต์${problem?' · หยุดที่ '+selected[success]?.r.postId+' · '+problem+' · โหลดข้อมูลล่าสุดก่อนนำเข้าอีกครั้ง':' · ดูผลในงบและโฆษณา'}`;
+     note.textContent=`อัปเดต ${success-created} · สร้างใหม่ ${created} · สำเร็จ ${success} จาก ${selected.length} โพสต์${problem?' · หยุดที่ '+selected[success]?.r.postId+' · '+problem+' · โหลดข้อมูลล่าสุดก่อนนำเข้าอีกครั้ง':' · ดูผลในงบและโฆษณา'}`;
     }
    }
   };
  }
- return {parse,canonical,pageScopes,visibleChoices,match,evaluate,update,latest,posts,totals,setup,editor,panel};
+ return {parse,canonical,createTask,creationError,defaultTitle,samePost,canCreate,pageScopes,visibleChoices,match,evaluate,update,latest,posts,totals,setup,editor,panel};
 })();
