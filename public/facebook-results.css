@@ -74,3 +74,19 @@
  .fb-planned br{display:none}
  .fb-planned small{margin-left:6px}
 }
+
+#fb-import .fb-page{grid-template-columns:minmax(0,1.4fr) minmax(135px,1fr) minmax(165px,1fr) minmax(160px,1fr)}
+#fb-import .fb-new,#fb-import [data-bulk]{padding:7px 11px;border:1px solid #92c5bb;background:#e5f5ef;color:#15594a;font-size:12px}
+#fb-import .fb-new{display:block;margin-top:12px}
+#fb-import [data-bulk][hidden]{display:none}
+.fb-create-fields{background:#edf6f3;color:#164e46;padding:14px;border-radius:11px;display:grid;gap:8px}
+.fb-create-fields small{font-size:12px}
+.fb-create-fields p{color:#8e4022;margin:0}
+.fb-create-fields label{min-width:0;font-size:12px}
+.fb-create-fields button{justify-self:start}
+@media(min-width:651px) and (max-width:850px){
+ #fb-import .fb-page{grid-template-columns:1fr 1fr}
+}
+@media(max-width:650px){
+ #fb-import [data-bulk]{order:5;width:100%}
+}
