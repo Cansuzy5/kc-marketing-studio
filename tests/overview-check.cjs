@@ -43,3 +43,38 @@ vm.runInContext('MarketingOverview',ctx).exportRows(rows,false);
 assert.equal(ctx.output['ผลรายโพสต์'].length,4);
 assert.equal(ctx.output['สรุป'][1][3],100);
 console.log('PASS Excel mapping, unsafe numeric ID rejection and output matrix');
+
+vm.runInContext(fs.readFileSync('public/ads.js','utf8'),ctx);
+const {dashboard}=vm.runInContext('MarketingOverview',ctx);
+const dec=period('2026-12');
+const campaigns=[
+ ['home',2,'12-03','12-03','12-06',165.02,5251,4,497],
+ ['corp1',3,'11-27','11-28','12-02',199.76,4921,12,50],
+ ['corp2',3,'11-30','11-30','12-04',199.57,6562,16,81],
+ ['waitingAd',3,'11-21','11-21','',null,null,null,null]
+].map(([id,bu,d,a,b,spent,views,replies,clicks])=>({...base,id,bu,date:'2026-'+d,publishedDate:'2026-'+d,
+ ads:{enabled:true,phase:b?'จบแล้ว':'กำลังยิง',approved:200,startDate:'2026-'+a,endDate:b?'2026-'+b:'',spent,views,replies,clicks}}));
+const input=[...campaigns,{...campaigns[1]},{...base,id:'draft',status:2},{...base,id:'blank'},{...base,id:'zero',organic:{views:0}},
+ {...campaigns[0],id:'invalid',ads:{...campaigns[0].ads,startDate:''}},
+ {...campaigns[0],id:'void',status:5},{...campaigns[0],id:'trash',deleted_at:'today'}];
+const model=p=>dashboard(input,p,'2026-12-14'),m=model(dec);
+assert.equal(m.ads.counted.length,4);assert.equal(m.ads.measured.length,3);assert.equal(m.ads.cross.length,3);
+assert.equal(m.ads.approved,800);assert.equal(m.ads.balance,null);assert.equal(m.ads.undated,1);
+assert.equal(m.ads.spent.toFixed(2),'564.35');assert.equal(m.ads.cost.toFixed(2),'17.64');
+const x=summary(m.adRows);assert.equal(x.views,16734);assert.equal(x.replies,32);assert.equal(x.clicks,628);
+assert.equal(m.waiting.length,1);assert.equal(m.pending.length,1);assert.equal(m.published.length,4);
+assert.equal(m.posts.some(r=>r.t.id==='corp1'),false);
+assert.equal(model(period('2026-11')).ads.spent.toFixed(2),'399.33');
+assert.equal(model(period('','2026-11-01','2026-12-31')).ads.spent.toFixed(2),'564.35');
+assert.equal(dashboard(input,dec,'2026-12-14','TikTok').ads.spent,null);
+assert.equal(dashboard(campaigns.slice(0,3),dec,'2026-12-14').ads.balance.toFixed(2),'35.65');
+console.log('PASS December: dates, partial data, shared cost, overlap counted once, publication vs ad window');
+
+ctx.calendarToday=()=> '2026-12-14';
+ctx.BUS=[{short:'A'},{short:'B'},{short:'Home'},{short:'KCC'}];
+vm.runInContext('MarketingOverview',ctx).exportRows(m.posts,false,m);
+const report=ctx.output['สรุปงบตามช่วงยิง'];
+assert.equal(report[3][5].toFixed(2),'564.35');assert.equal(report[3][6],null);
+assert.equal(report.find(row=>row[0]==='KCC')[5].toFixed(2),'399.33');
+assert.equal(ctx.output['โฆษณาตามช่วงยิง'].length,6);
+console.log('PASS Excel ad breakdown agrees with December totals and preserves unknown balance');

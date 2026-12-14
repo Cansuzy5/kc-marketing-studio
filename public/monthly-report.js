@@ -6,40 +6,33 @@ const MonthlyReport=(()=>{
  const number=v=>typeof v==='number'&&Number.isFinite(v);
  const sum=(list,key)=>{const a=list.map(t=>key(t)).filter(number);return a.length?a.reduce((x,y)=>x+y,0):null;};
  const fmt=(v,currency=false)=>v===null?'—':(currency?'฿':'')+v.toLocaleString('th-TH',{maximumFractionDigits:currency?2:0});
- const date=t=>t.publishedDate||(t.status===3?t.date||'':'');
  const periodLabel=m=>new Date(m+'-01T12:00:00').toLocaleDateString('th-TH',{month:'long',year:'numeric'});
  const previousMonth=m=>{const [y,mo]=m.split('-').map(Number);const d=new Date(Date.UTC(y,mo-2,1));return d.toISOString().slice(0,7);};
  const trend=(now,prior)=>number(now)&&number(prior)&&prior>0?`${now>=prior?'+':''}${((now-prior)/prior*100).toFixed(1)}% จากเดือนก่อน`:'ยังไม่มีฐานเปรียบเทียบ';
  const safe=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const measured=m=>['views','viewers','clicks','comments','shares','reactions','replies','spent','reach','impressions'].some(k=>number(m?.[k]));
- const hasResults=t=>measured(t.organic)||(t.ads?.enabled&&measured(t.ads));
- function dataFor(month,bu,unit){
+ function modelFor(month,bu,unit){
   const scoped=tasks.filter(t=>!t.deleted_at&&(bu==='all'||contentBus(t).includes(Number(bu)))&&(unit==='all'||(bu==='all'?t.unit===unit:matchesBranch(t,Number(bu),unit))));
-  const posts=scoped.filter(t=>date(t).startsWith(month)&&t.status===3&&hasResults(t));
-  const missing=posts.filter(t=>t.status===3&&!t.publishedDate&&t.date?.startsWith(month)).length;
-  const organic=k=>sum(posts,t=>t.organic?.[k]);
-  const paid=posts.filter(t=>t.ads?.enabled);
-  const ads=k=>sum(paid,t=>t.ads?.[k]);
-  const totals={posts:posts.length,contents:uniqueContents(posts).length,organicViews:organic('views'),organicReplies:organic('replies'),adsViews:ads('views'),adsReplies:ads('replies'),spent:ads('spent'),comments:sum(posts,t=>number(t.organic?.comments)||number(t.ads?.comments)?(t.organic?.comments||0)+(t.ads?.comments||0):null),clicks:sum(posts,t=>number(t.organic?.clicks)||number(t.ads?.clicks)?(t.organic?.clicks||0)+(t.ads?.clicks||0):null)};
-  const byBu=BUS.map((b,i)=>({label:b.short,count:posts.filter(t=>t.bu===i).length,views:sum(posts.filter(t=>t.bu===i),t=>number(t.organic?.views)||number(t.ads?.views)?(t.organic?.views||0)+(t.ads?.views||0):null),spent:adsFor(posts.filter(t=>t.bu===i),'spent')}));
-  const byChannel=[...new Set(posts.map(t=>t.channel))].map(channel=>({label:channel,count:posts.filter(t=>t.channel===channel).length,views:sum(posts.filter(t=>t.channel===channel),t=>number(t.organic?.views)||number(t.ads?.views)?(t.organic?.views||0)+(t.ads?.views||0):null)})).sort((a,b)=>(b.views||0)-(a.views||0));
-  const top=posts.map(t=>({title:t.title,bu:BUS[t.bu]?.short||'',channel:t.channel,organic:t.organic?.views??null,ads:t.ads?.enabled?t.ads.views??null:null,views:number(t.organic?.views)||number(t.ads?.views)?(t.organic?.views||0)+(t.ads?.views||0):null})).sort((a,b)=>(b.views||-1)-(a.views||-1)).slice(0,5);
+  return MarketingOverview.dashboard(scoped,MarketingOverview.period(month),calendarToday());
+ }
+ function dataFor(month,bu,unit){
+  const m=modelFor(month,bu,unit),rows=m.posts,posts=rows.map(r=>r.t),paid=m.ads.measured;
+  const missing=rows.filter(r=>!r.source&&!r.t.publishedDate&&r.t.date).length;
+  const stats=MarketingOverview.summary(rows);
+  const totals={posts:rows.length,views:stats.views,contents:stats.contents,organicViews:stats.orgViews,organicReplies:sum(rows,r=>r.group.organic.replies),adsViews:adTotal(paid,'views'),adsReplies:adTotal(paid,'replies'),spent:m.ads.spent,comments:stats.comments,clicks:stats.clicks};
+  const segment=(label,subset)=>({label,count:subset.length,views:sum(subset,r=>r.views)});
+  const byBu=BUS.map((b,i)=>({...segment(b.short,rows.filter(r=>r.bu===i)),spent:adTotal(paid.filter(t=>t.bu===i),'spent')}));
+  const byChannel=[...new Set(rows.map(r=>r.channel))].map(ch=>segment(ch,rows.filter(r=>r.channel===ch))).sort((a,b)=>(b.views??-1)-(a.views??-1));
+  const top=rows.filter(r=>number(r.views)).sort((a,b)=>b.views-a.views).slice(0,5).map(r=>({title:r.t.title,bu:BUS[r.bu]?.short||'',channel:r.channel,organic:r.orgViews,ads:r.adViews,views:r.views}));
   return {posts,paid,missing,totals,byBu,byChannel,top};
  }
- function adsFor(list,k){return sum(list.filter(t=>t.ads?.enabled),t=>t.ads?.[k]);}
  function slideData(month,bu,unit){
-  const scoped=tasks.filter(t=>!t.deleted_at&&(bu==='all'||contentBus(t).includes(Number(bu)))&&(unit==='all'||(bu==='all'?t.unit===unit:matchesBranch(t,Number(bu),unit))));
-  const organic=scoped.filter(t=>t.status===3&&date(t).startsWith(month)&&hasResults(t));
-  const end=month+'-31',today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'});
-  const ads=scoped.filter(t=>{if(!t.ads?.enabled||!measured(t.ads)||t.ads.phase==='วางแผน')return false;const start=t.ads.startDate||date(t);const stop=t.ads.endDate||(t.ads.phase==='กำลังยิง'?today:t.ads.updated||start);return start&&start<=end&&stop>=month+'-01';});
+  const m=modelFor(month,bu,unit),ads=m.ads.counted,organic=m.posts.filter(r=>r.label.includes('Organic')).map(r=>({...r.t,organic:r.group.organic}));
   const metric=(rows,source,key)=>sum(rows,t=>t[source]?.[key]);
-  const spend=metric(ads,'ads','spent'),replies=metric(ads,'ads','replies');
-  const matched=ads.filter(t=>number(t.ads?.spent)&&number(t.ads?.replies));
-  const matchedReplies=metric(matched,'ads','replies');
+  const spend=m.ads.spent,replies=adTotal(m.ads.measured,'replies');
   const cost=rows=>{const paired=rows.filter(t=>number(t.ads?.spent)&&number(t.ads?.replies)),r=metric(paired,'ads','replies');return r>0?metric(paired,'ads','spent')/r:null;};
   const byBu=BUS.map((b,i)=>{const rows=ads.filter(t=>t.bu===i);return {label:b.short,spent:metric(rows,'ads','spent'),replies:metric(rows,'ads','replies'),views:metric(rows,'ads','views'),clicks:metric(rows,'ads','clicks'),cpr:cost(rows),count:rows.length};});
-  const top=ads.map(t=>({title:t.title,bu:BUS[t.bu]?.short||'',channel:t.channel,replies:t.ads?.replies??null,spent:t.ads?.spent??null,views:t.ads?.views??null,clicks:t.ads?.clicks??null,cpr:number(t.ads?.spent)&&number(t.ads?.replies)&&t.ads.replies>0?t.ads.spent/t.ads.replies:null})).sort((a,b)=>(b.replies??-1)-(a.replies??-1)).slice(0,8);
-  return {ads,organic,spend,replies,views:metric(ads,'ads','views'),clicks:metric(ads,'ads','clicks'),cpr:matchedReplies>0?metric(matched,'ads','spent')/matchedReplies:null,costCoverage:matched.length,organicViews:metric(organic,'organic','views'),organicReplies:metric(organic,'organic','replies'),organicClicks:metric(organic,'organic','clicks'),byBu,top,missingDates:ads.filter(t=>!t.ads.startDate).length};
+  const top=m.ads.measured.map(t=>({title:t.title,bu:BUS[t.bu]?.short||'',channel:t.channel,replies:t.ads?.replies??null,spent:t.ads?.spent??null,views:t.ads?.views??null,clicks:t.ads?.clicks??null,cpr:number(t.ads?.spent)&&number(t.ads?.replies)&&t.ads.replies>0?t.ads.spent/t.ads.replies:null})).sort((a,b)=>(b.replies??-1)-(a.replies??-1)).slice(0,8);
+  return {ads,organic,spend,replies,views:metric(ads,'ads','views'),clicks:metric(ads,'ads','clicks'),cpr:m.ads.cost,costCoverage:m.ads.paired.length,organicViews:metric(organic,'organic','views'),organicReplies:metric(organic,'organic','replies'),organicClicks:metric(organic,'organic','clicks'),byBu,top,missingDates:m.ads.undated};
  }
  function rect(ctx,x,y,w,h,color,r=0){ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();}
  function text(ctx,value,x,y,size=24,color=palette.ink,weight=400,max){ctx.fillStyle=color;ctx.font=`${weight} ${size}px ${TH}`;ctx.fillText(String(value),x,y,max);}
@@ -49,14 +42,14 @@ const MonthlyReport=(()=>{
  function draw(model,prior,month,scope){
   const ctx=canvas.getContext('2d');canvas.width=W;canvas.height=H;ctx.fillStyle=palette.paper;ctx.fillRect(0,0,W,H);
   rect(ctx,0,0,W,240,palette.green);rect(ctx,0,226,W,14,palette.coral);text(ctx,'KC  |  MARKETING STUDIO',70,90,37,'#fff',700);text(ctx,'MONTHLY PERFORMANCE REPORT',70,157,43,'#fff',700);text(ctx,periodLabel(month)+'  ·  '+scope,70,210,25,'#d3eae0');
-  const t=model.totals,p=prior.totals;card(ctx,60,282,305,'โพสต์เผยแพร่',fmt(t.posts),trend(t.posts,p.posts),palette.mint);card(ctx,385,282,305,'ยอดดู Organic',fmt(t.organicViews),trend(t.organicViews,p.organicViews),palette.blue);card(ctx,710,282,305,'ยอดดู Ads',fmt(t.adsViews),trend(t.adsViews,p.adsViews),palette.peach);card(ctx,1035,282,305,'ใช้โฆษณา',fmt(t.spent,true),trend(t.spent,p.spent),palette.mint);
+  const t=model.totals,p=prior.totals;card(ctx,60,282,305,'โพสต์ที่มีผล',fmt(t.posts),trend(t.posts,p.posts),palette.mint);card(ctx,385,282,305,'ยอดดูคอนเทนต์',fmt(t.views),trend(t.views,p.views),palette.blue);card(ctx,710,282,305,'ยอดดู Ads',fmt(t.adsViews),trend(t.adsViews,p.adsViews),palette.peach);card(ctx,1035,282,305,'ใช้โฆษณา',fmt(t.spent,true),trend(t.spent,p.spent),palette.mint);
   text(ctx,'ภาพรวมการตอบรับ',70,535,32,palette.ink,700);rect(ctx,60,562,1280,143,'#fff',18);
   [['Organic ตอบกลับ',t.organicReplies,palette.teal],['Ads ตอบกลับ',t.adsReplies,palette.coral],['คอมเมนต์รวม',t.comments,palette.teal],['คลิกรวม',t.clicks,palette.coral]].forEach(([label,value,color],i)=>{let x=85+i*320;rect(ctx,x,590,8,72,color,4);text(ctx,label,x+24,618,21,palette.muted,600);text(ctx,fmt(value),x+24,665,32,palette.ink,700);});
   bars(ctx,model.byBu,60,750,620,'ผลงานตาม BU · ยอดดูที่กรอก',palette.teal);bars(ctx,model.byChannel,710,750,630,'ช่องทางที่ได้ผล · ยอดดูที่กรอก',palette.coral);
-  rect(ctx,60,1150,1280,427,'#fff',18);text(ctx,'คอนเทนต์เด่นประจำเดือน',90,1204,30,palette.ink,700);rect(ctx,87,1232,1226,48,palette.mint,8);text(ctx,'หัวข้อ / BU / ช่องทาง',105,1264,20,palette.ink,600);text(ctx,'Organic',980,1264,20,palette.ink,600);text(ctx,'Ads',1155,1264,20,palette.ink,600);
-  model.top.forEach((r,i)=>{const y=1320+i*49;text(ctx,`${i+1}. ${fit(ctx,r.title,645,20)}`,105,y,20,palette.ink,600);text(ctx,fit(ctx,r.bu+' · '+r.channel,170,18),735,y,18,palette.muted);text(ctx,fmt(r.organic),980,y,20,palette.ink);text(ctx,fmt(r.ads),1155,y,20,palette.ink);if(i<4)rect(ctx,105,y+14,1180,1,palette.line);});
-  if(!model.top.length)text(ctx,'ยังไม่มีโพสต์ที่บันทึกวันเผยแพร่จริงในเดือนนี้',105,1340,23,palette.muted);
-  rect(ctx,60,1616,1280,184,palette.blue,18);text(ctx,'หมายเหตุการอ่านรายงาน',88,1660,25,palette.ink,700);text(ctx,'ยอด Organic และ Ads แสดงแยกกัน · “—” หมายถึงยังไม่รายงาน',88,1703,21,palette.ink);text(ctx,'ยอดดูและงบโฆษณาเป็นยอดสะสมของโพสต์ที่เผยแพร่ในเดือนนี้ ไม่ใช่ยอดที่เกิดเฉพาะเดือน',88,1741,19,palette.muted);text(ctx,`โพสต์ที่ยังไม่กรอกวันจริงและใช้วันที่กำหนดโพสต์แทน: ${model.missing} รายการ`,88,1773,19,palette.muted);
+  rect(ctx,60,1150,1280,427,'#fff',18);text(ctx,'คอนเทนต์เด่นประจำเดือน',90,1204,30,palette.ink,700);rect(ctx,87,1232,1226,48,palette.mint,8);text(ctx,'หัวข้อ / BU / ช่องทาง',105,1264,20,palette.ink,600);text(ctx,'ยอดดูรวม',980,1264,20,palette.ink,600);text(ctx,'Ads โพสต์',1155,1264,20,palette.ink,600);
+  model.top.forEach((r,i)=>{const y=1320+i*49;text(ctx,`${i+1}. ${fit(ctx,r.title,645,20)}`,105,y,20,palette.ink,600);text(ctx,fit(ctx,r.bu+' · '+r.channel,170,18),735,y,18,palette.muted);text(ctx,fmt(r.views),980,y,20,palette.ink);text(ctx,fmt(r.ads),1155,y,20,palette.ink);if(i<4)rect(ctx,105,y+14,1180,1,palette.line);});
+  if(!model.top.length)text(ctx,'ยังไม่มีโพสต์ที่รายงานยอดดูในเดือนนี้',105,1340,23,palette.muted);
+  rect(ctx,60,1616,1280,184,palette.blue,18);text(ctx,'หมายเหตุการอ่านรายงาน',88,1660,25,palette.ink,700);text(ctx,'คอนเทนต์นับตามวันเผยแพร่ · ยอด Facebook อาจรวม Ads แล้ว · “—” คือยังไม่รายงาน',88,1703,21,palette.ink);text(ctx,'ตัวเลข Ads ด้านบนรวมทั้งโพสต์ที่ยิงในเดือนนี้ รวมโฆษณาข้ามเดือน จึงนำไปบวกข้ามเดือนไม่ได้',88,1741,19,palette.muted);text(ctx,`โพสต์ที่ยังไม่กรอกวันจริงและใช้วันที่กำหนดโพสต์แทน: ${model.missing} รายการ`,88,1773,19,palette.muted);
   text(ctx,'KC MARKETING STUDIO  •  ข้อมูลตามที่ทีมบันทึกในระบบ',60,1850,19,palette.muted);text(ctx,'หน้า 1 / 1',1260,1850,19,palette.muted);
  }
  function slideKpi(ctx,x,y,w,label,value,accent,note){rect(ctx,x,y,w,142,'#fff',18);rect(ctx,x,y,9,142,accent,4);text(ctx,label,x+28,y+43,25,palette.muted,600);text(ctx,value,x+28,y+103,48,palette.ink,700);if(note)text(ctx,note,x+28,y+128,16,palette.muted);}
@@ -95,7 +88,7 @@ const MonthlyReport=(()=>{
   canvas.width=1920;canvas.height=1080;const ctx=canvas.getContext('2d');slideFrame(ctx,month,scope,'รายละเอียดโพสต์ Ads และข้อสังเกต',3);
   rect(ctx,70,265,1780,630,'#fff',22);text(ctx,'โพสต์ Ads เรียงตามจำนวนการตอบกลับ',110,322,30,palette.ink,700);rect(ctx,105,350,1710,50,palette.mint,9);[['หัวข้อ / ช่องทาง',120],['BU',870],['ใช้จริง',1025],['ยอดดู',1230],['ตอบกลับ',1430],['ต้นทุน/ตอบกลับ',1605]].forEach(([label,x])=>text(ctx,label,x,382,21,palette.ink,600));
   model.top.slice(0,7).forEach((r,i)=>{const y=448+i*61;if(i%2)rect(ctx,105,y-42,1710,57,palette.paper,7);text(ctx,`${i+1}. ${fit(ctx,r.title,555,21)}`,120,y,21,palette.ink,600);text(ctx,r.channel,690,y,19,palette.muted);text(ctx,r.bu,870,y,20,palette.ink);text(ctx,fmt(r.spent,true),1025,y,21,palette.ink);text(ctx,fmt(r.views),1230,y,21,palette.ink);text(ctx,fmt(r.replies),1430,y,21,palette.ink,600);text(ctx,fmt(r.cpr,true),1605,y,21,palette.ink,600);});if(!model.top.length)text(ctx,'ยังไม่มีข้อมูล Ads ในเดือนที่เลือก',120,480,25,palette.muted);
-  rect(ctx,70,925,870,95,palette.peach,15);text(ctx,'โพสต์ที่มีข้อมูลต้นทุนครบ',100,968,25,palette.ink,700);text(ctx,`${model.costCoverage} / ${model.ads.length} โพสต์`,100,1000,22,palette.muted);rect(ctx,960,925,890,95,palette.blue,15);text(ctx,'วันที่เริ่มยิงที่ยังไม่กรอก',990,968,25,palette.ink,700);text(ctx,`${model.missingDates} โพสต์ · ใช้วันที่โพสต์แทนเมื่อมีข้อมูล`,990,1000,22,palette.muted);
+  rect(ctx,70,925,870,95,palette.peach,15);text(ctx,'โพสต์ที่มีข้อมูลต้นทุนครบ',100,968,25,palette.ink,700);text(ctx,`${model.costCoverage} / ${model.ads.length} โพสต์`,100,1000,22,palette.muted);rect(ctx,960,925,890,95,palette.blue,15);text(ctx,'ช่วงยิงที่ยังไม่ครบ',990,968,25,palette.ink,700);text(ctx,`${model.missingDates} โพสต์ที่ยังไม่รวมในรายงาน`,990,1000,22,palette.muted);
   text(ctx,'รายงานนี้แสดงข้อมูลที่ทีมกรอก และไม่ได้พิสูจน์ว่า Ads เป็นสาเหตุของผลลัพธ์ทั้งหมด',75,1051,19,palette.muted);
  }
  function drawPaperAds(model,month,scope){
@@ -104,7 +97,7 @@ const MonthlyReport=(()=>{
   rect(ctx,60,518,1280,175,'#fff',18);[['คลิก',model.clicks],['ต้นทุนต่อการตอบกลับ',model.cpr],['โพสต์ Ads ที่เข้าช่วงยิง',model.ads.length]].forEach(([label,value],i)=>{const x=90+i*415;rect(ctx,x,547,8,95,i===1?palette.coral:palette.teal,4);text(ctx,label,x+25,587,23,palette.muted,600);text(ctx,i===1?fmt(value,true):fmt(value),x+25,653,37,palette.ink,700);});text(ctx,`ต้นทุนใช้ข้อมูลครบ ${model.costCoverage}/${model.ads.length} โพสต์`,520,682,17,palette.muted);
   slideBars(ctx,model.byBu,60,735,1280,455,'replies','ผลตอบกลับ Ads ตาม BU',palette.coral);
   rect(ctx,60,1230,1280,390,'#fff',18);text(ctx,'โพสต์ Ads ที่ตอบรับสูง',90,1290,31,palette.ink,700);model.top.forEach((t,i)=>{const y=1365+i*83;rect(ctx,90,y-33,47,47,i===0?palette.coral:palette.mint,11);text(ctx,i+1,105,y,24,i===0?'#fff':palette.ink,700);text(ctx,fit(ctx,t.title,690,23),160,y-3,23,palette.ink,600);text(ctx,`${t.bu} · ${t.channel}  |  ตอบกลับ ${fmt(t.replies)}  |  ใช้จ่าย ${fmt(t.spent,true)}`,160,y+30,19,palette.muted);});if(!model.top.length)text(ctx,'ยังไม่มีข้อมูลในช่วงที่เลือก',90,1370,24,palette.muted);
-  rect(ctx,60,1660,1280,135,palette.blue,16);text(ctx,'วิธีอ่านตัวเลข',90,1710,25,palette.ink,700);text(ctx,'ข้อมูล Ads เป็นยอดสะสมของโพสต์ที่ช่วงยิงทับเดือนนี้ ไม่ใช่ผลเฉพาะเดือน',90,1750,21,palette.ink);text(ctx,`โพสต์ที่ไม่มีวันเริ่มยิง ใช้วันเผยแพร่แทน ${model.missingDates} รายการ · “—” = ยังไม่รายงาน`,90,1780,19,palette.muted);text(ctx,'KC MARKETING STUDIO · ข้อมูลตามที่ทีมบันทึกในระบบ',60,1850,19,palette.muted);
+  rect(ctx,60,1660,1280,135,palette.blue,16);text(ctx,'วิธีอ่านตัวเลข',90,1710,25,palette.ink,700);text(ctx,'ข้อมูล Ads เป็นยอดสะสมของโพสต์ที่ช่วงยิงทับเดือนนี้ ไม่ใช่ผลเฉพาะเดือน',90,1750,21,palette.ink);text(ctx,`ไม่นับโพสต์ที่ระบุช่วงยิงไม่ครบ ${model.missingDates} รายการ · “—” = ยังไม่รายงาน`,90,1780,19,palette.muted);text(ctx,'KC MARKETING STUDIO · ข้อมูลตามที่ทีมบันทึกในระบบ',60,1850,19,palette.muted);
  }
  function drawFacebook(month,bu,unit,scope,slides){
   const fb=FacebookResults,ctx=canvas.getContext('2d');
@@ -173,7 +166,7 @@ const MonthlyReport=(()=>{
   const anchor=document.querySelector('#export-plan');if(!anchor)return;const button=document.createElement('button');button.id='monthly-report';button.className='secondary';button.textContent='▤ รายงานประจำเดือน';anchor.after(button);
   dialog=document.createElement('dialog');dialog.id='monthly-report-dialog';dialog.innerHTML=`<div class="dialog-head"><div><div class="eyebrow">MONTHLY PERFORMANCE</div><h2>ส่งออกรายงานการตลาด</h2></div><button class="icon-button" type="button" data-close aria-label="ปิด">×</button></div><div class="monthly-switches"><label>ขนาดงาน <select data-layout><option value="slide">สไลด์ 16:9 · สำหรับ Canva</option><option value="paper">รายงานกระดาษ · แนวตั้ง</option></select></label><label>เนื้อหา <select data-type><option value="ads">เน้นผลงาน Ads</option><option value="all">Ads + Organic</option><option value="facebook">Facebook · ยอดสะสมตามเดือนเผยแพร่</option></select></label></div><div class="monthly-controls"><label>เดือน <input type="month" data-month></label><label>BU <select data-bu></select></label><label>หน่วยย่อย <select data-unit></select></label><button class="secondary" type="button" data-refresh>↻ โหลดข้อมูลล่าสุด</button></div><p class="form-hint" data-message role="status"></p><div class="monthly-preview"><canvas width="1920" height="1080" aria-label="พรีวิวรายงานตามรูปแบบที่เลือก"></canvas></div><div class="monthly-pages" data-pages><span>เลือกสไลด์ที่จะพรีวิวและดาวน์โหลดเป็นภาพ</span><button class="secondary" type="button" data-page="1">1 · ภาพรวม Ads</button><button class="secondary" type="button" data-page="2">2 · แยก BU</button><button class="secondary" type="button" data-page="3">3 · รายละเอียดโพสต์</button></div><div class="monthly-actions"><button class="primary" type="button" data-format="png">↓ PNG หน้านี้</button><button class="primary" type="button" data-format="jpg">↓ JPG หน้านี้</button><button class="primary" type="button" data-format="pdf">↓ PDF ครบชุด</button></div>`;
   document.body.append(dialog);canvas=dialog.querySelector('canvas');monthInput=dialog.querySelector('[data-month]');buInput=dialog.querySelector('[data-bu]');unitInput=dialog.querySelector('[data-unit]');layoutInput=dialog.querySelector('[data-layout]');typeInput=dialog.querySelector('[data-type]');message=dialog.querySelector('[data-message]');dialog.querySelector('[data-close]').onclick=()=>dialog.close();
-  button.onclick=()=>{const dashboard=document.querySelector('#market-month');monthInput.value=dashboard?.value||document.querySelector('#performance-month')?.value||new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'}).slice(0,7);layoutInput.value='slide';const selected=document.querySelector('[data-mk="mode"]')?.value;typeInput.value=document.body.classList.contains('performance-active')||selected==='file'?'facebook':selected==='organic'?'all':'ads';page=1;const allowed=KC.demo?BUS.map((_,i)=>i):[...new Set(KC.units().map(u=>u.bu_id))];buInput.innerHTML='<option value="all">ทุก BU ของ KC</option>'+allowed.map(i=>`<option value="${i}">${safe(BUS[i].name)}</option>`).join('');if(dashboard||document.body.classList.contains('performance-active')){
+  button.onclick=()=>{const dashboard=document.querySelector('#market-month');monthInput.value=dashboard?.value||document.querySelector('#performance-month')?.value||(document.querySelector('#ad-period-filter')&&adSelectedPeriod(calendarToday())?.from.slice(0,7))||calendarToday().slice(0,7);layoutInput.value='slide';const selected=document.querySelector('[data-mk="mode"]')?.value;typeInput.value=document.body.classList.contains('performance-active')||selected==='file'?'facebook':selected==='organic'?'all':'ads';page=1;const allowed=KC.demo?BUS.map((_,i)=>i):[...new Set(KC.units().map(u=>u.bu_id))];buInput.innerHTML='<option value="all">ทุก BU ของ KC</option>'+allowed.map(i=>`<option value="${i}">${safe(BUS[i].name)}</option>`).join('');if(dashboard||document.body.classList.contains('performance-active')){
     const choice=document.querySelector('#bu-filter').value;
     if(choice==='all'||allowed.includes(Number(choice)))buInput.value=choice;
    }

@@ -38,7 +38,7 @@ const adNumber=v=>typeof v==='number'&&Number.isFinite(v);
 const adFormat=(v,money=false)=>adNumber(v)?(money?'฿':'')+v.toLocaleString('th-TH',{maximumFractionDigits:2,minimumFractionDigits:money?2:0}):'—';
 function adTotal(rows,key){const values=rows.map(t=>t.ads[key]).filter(adNumber);return values.length?values.reduce((a,b)=>a+b,0):null;}
 function adCost(a){return adNumber(a.spent)&&adNumber(a.replies)&&a.replies>0?a.spent/a.replies:null;}
-let adPeriodMode='all',adCustomPeriod;
+let adPeriodMode=typeof KC!=='undefined'&&!KC.demo?'this-month':'all',adCustomPeriod;
 function adDateValid(value){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return false;
  const date=new Date(value+'T00:00:00Z');
@@ -66,14 +66,14 @@ function adPeriodText(a){
 }
 function adPeriodControls(period){
  const options=[['all','ทุกช่วงเวลา'],['this-month','เดือนนี้'],['last-month','เดือนที่แล้ว'],['custom','กำหนดช่วงเอง']];
- return `<form id="ad-period-filter" class="ad-period-filter"><label>ช่วงยิง Ads <select name="period">${options.map(([value,label])=>`<option value="${value}" ${adPeriodMode===value?'selected':''}>${label}</option>`).join('')}</select></label>${adPeriodMode==='custom'?`<label>ตั้งแต่ <input type="date" name="from" value="${period.from}" required></label><label>ถึง <input type="date" name="to" value="${period.to}" required></label><button class="secondary" type="submit">ใช้ช่วงวันที่</button>`:''}</form>`;
+ return `<form id="ad-period-filter" class="ad-period-filter"><label>ช่วงรายงาน <select name="period">${options.map(([value,label])=>`<option value="${value}" ${adPeriodMode===value?'selected':''}>${label}</option>`).join('')}</select></label>${adPeriodMode==='custom'?`<label>ตั้งแต่ <input type="date" name="from" value="${period.from}" required></label><label>ถึง <input type="date" name="to" value="${period.to}" required></label><button class="secondary" type="submit">ใช้ช่วงวันที่</button>`:''}</form>`;
 }
 function bindAdPeriod(today){
  const controls=$('#ad-period-filter'),fields=controls.elements;
  fields.period.onchange=()=>{
   adPeriodMode=fields.period.value;
   if(adPeriodMode==='custom')adCustomPeriod??=adMonthPeriod(today);
-  render();
+  adSyncRange(today);render();
  };
  controls.onsubmit=e=>{
   e.preventDefault();
@@ -85,23 +85,58 @@ function bindAdPeriod(today){
    return;
   }
   adCustomPeriod={from,to};
-  render();
+  adSyncRange(today);render();
  };
  if(adPeriodMode==='custom')for(const input of [fields.from,fields.to])input.oninput=()=>fields.to.setCustomValidity('');
 }
-function renderAds(data,followup=''){
- const today=calendarToday();
- const period=adPeriodMode==='all'?null:adPeriodMode==='custom'?adCustomPeriod:adMonthPeriod(today,adPeriodMode==='last-month'?-1:0);
- const ads=data.filter(t=>t.ads?.enabled);
+// Select each ad once for the entire requested interval. Snapshots cannot be prorated by day.
+function adScope(data,period,today){
+ const source=typeof MarketingOverview==='undefined'?data:MarketingOverview.unify(data).map(g=>g.adTask).filter(Boolean);
+ const ads=source.filter(t=>!t.deleted_at&&t.status!==5&&t.ads?.enabled);
  const started=ads.filter(t=>['กำลังยิง','จบแล้ว'].includes(t.ads.phase)&&(!adDateValid(t.ads.startDate)||t.ads.startDate<=today));
- const undated=started.filter(t=>!adRunPeriod(t.ads,today)).length;
- const rows=period?started.filter(t=>{
+ const missing=started.filter(t=>!adRunPeriod(t.ads,today));
+ const counted=period?started.filter(t=>{
   const run=adRunPeriod(t.ads,today);
   return run&&run.from<=period.to&&run.to>=period.from;
- }):ads;
- const counted=period?rows:started;const approved=adTotal(rows,'approved'),spent=adTotal(rows,'spent');const complete=rows.filter(t=>t.ads.phase!=='วางแผน');const cost=complete.length&&complete.every(t=>adNumber(t.ads.spent)&&adNumber(t.ads.replies))&&adTotal(complete,'replies')>0?adTotal(complete,'spent')/adTotal(complete,'replies'):null;
-const stats=[['งบอนุมัติ',approved,true],['ใช้จริง',spent,true],['ยอดดู',adTotal(rows,'views'),false],['การตอบกลับ',adTotal(rows,'replies'),false],['คอมเมนต์',adTotal(rows,'comments'),false],['คลิก',adTotal(rows,'clicks'),false]];
-$('#view').innerHTML=`<div class="ad-dashboard">${renderOrganic(data,false)}<div class="ad-banner"><div><strong>ภาพรวมโฆษณา · Ads</strong><p>กรอกผลโฆษณาของแต่ละคอนเทนต์ แล้วดูภาพรวมแยกตาม BU</p></div><span class="prototype">${typeof KC!=='undefined'&&!KC.demo?'ข้อมูลบันทึกโดยทีม':'ตัวเลขเริ่มต้นเป็นข้อมูลสมมติ'}</span></div>${adPeriodControls(period)}<p class="ad-period-count"><strong>${uniqueContents(counted).length} คอนเทนต์ · ${counted.length} โพสต์ Ads ที่เริ่มยิง</strong>${period?` <span>ช่วง ${formatDate(period.from,true)} – ${formatDate(period.to,true)}</span>`:''}</p><div class="ad-stats">${stats.map(([label,value,money])=>`<div class="stat"><div class="stat-label">${label}</div><div class="stat-value">${adFormat(value,money)}</div><div class="stat-note">${money?'บาท':'ครั้ง · ไม่ใช่คนไม่ซ้ำ'}</div></div>`).join('')}</div><div class="ad-summary"><span>ต้นทุนต่อการตอบกลับ <strong>${adFormat(cost,true)}</strong></span><span>คำนวณเฉพาะงานที่เริ่มยิงและมีข้อมูลครบ</span></div><p class="ad-hint">ยอดรวมตามที่กรอกของโพสต์ที่เข้าเงื่อนไข · โพสต์ที่ยิงข้ามช่วงยังใช้ยอดสะสมทั้งโพสต์ · “—” = ยังไม่รายงาน${period&&undated?` · มี ${undated} โพสต์ที่ช่วงยิงไม่ครบ ดูได้ใน “ทุกช่วงเวลา”`:''}</p><div class="lower-grid"><section class="panel"><h2>งบใช้จริง เทียบงบอนุมัติ · ตาม BU เจ้าของงาน</h2>${BUS.map((b,i)=>{const group=rows.filter(t=>t.bu===i);if(!group.length)return '';const a=adTotal(group,'approved'),s=adTotal(group,'spent');const width=adNumber(a)&&a>0&&adNumber(s)?Math.min(100,s/a*100):0;return `<div class="progress-item"><div class="progress-text"><span>${buLabel(i,b.name)}</span><span>${adFormat(s,true)} / ${adFormat(a,true)}</span></div><div class="progress-track"><div class="progress-fill" style="width:${width}%;${adNumber(a)&&adNumber(s)&&s>a?'background:#c87958':''}"></div></div>${adNumber(a)&&adNumber(s)&&s>a?'<small class="over-budget">เกินงบ '+adFormat(s-a,true)+'</small>':''}</div>`;}).join('')||'<p class="stat-note">ยังไม่มีรายการโฆษณา</p>'}</section><section class="panel"><h2>ยอดดูแยกตามช่องทาง</h2>${[...new Set(rows.map(t=>t.channel))].map(ch=>{const n=adTotal(rows.filter(t=>t.channel===ch),'views'),total=adTotal(rows,'views');return `<div class="progress-item"><div class="progress-text"><span>${esc(ch)}</span><span>${adFormat(n)} ครั้ง</span></div><div class="progress-track"><div class="progress-fill" style="width:${adNumber(n)&&total>0?n/total*100:0}%"></div></div></div>`;}).join('')||'<p class="stat-note">ยังไม่มีข้อมูลช่องทาง</p>'}</section></div>${resultDetails('ad-post-details',`ผล Ads รายโพสต์ · ${rows.length} รายการ`,rows.length?`<p class="ad-hint">กดชื่อโพสต์เพื่อกรอกหรือแก้ไขยอด</p><div class="ad-table-wrap"><table class="ad-table"><thead><tr><th>คอนเทนต์ / ช่องทาง</th><th>สถานะ Ads</th><th>งบอนุมัติ</th><th>เข้าถึง</th><th>การแสดงผล</th><th>ใช้จริง</th><th>ยอดดู</th><th>ตอบกลับ</th><th>คอมเมนต์</th><th>คลิก</th><th>บาท/ตอบกลับ</th></tr></thead><tbody>${rows.map(t=>`<tr><td><button data-edit="${esc(t.id)}">${esc(t.title)}</button><small>${buLabel(t.bu,BUS[t.bu].short)} · ${esc(t.channel)}${t.sample?' · ตัวอย่าง':''}</small><small>${adPeriodText(t.ads)}</small></td><td><span class="status">${esc(ADS_PHASE_LABELS[t.ads.phase]||t.ads.phase)}</span></td>${AD_FIELDS.map(([key])=>`<td>${adFormat(t.ads[key],['approved','spent'].includes(key))}</td>`).join('')}<td>${adFormat(adCost(t.ads),true)}</td></tr>`).join('')}</tbody></table></div>`:empty(period?'ไม่มีโพสต์ Ads ที่ยิงในช่วงนี้':'ยังไม่มีคอนเทนต์ที่เปิดการยิงโฆษณา'))}${renderOrganicDetails(data)}${followup?resultDetails('ad-followup-details','รายการติดตามผลหลังโพสต์',followup):''}</div>`;
+ }):started;
+ const rows=period?counted:ads;
+ const measured=counted.filter(t=>AD_FIELDS.some(([k])=>k!=='approved'&&adNumber(t.ads[k])));
+ const paired=measured.filter(t=>adNumber(t.ads.spent)&&adNumber(t.ads.replies));
+ const replies=adTotal(paired,'replies'),cost=replies>0?adTotal(paired,'spent')/replies:null;
+ const approved=adTotal(rows,'approved'),spent=adTotal(measured,'spent');
+ const cross=counted.filter(t=>adCrosses(t.ads,period,today));
+ const complete=rows.length&&rows.every(t=>adNumber(t.ads.approved)&&adNumber(t.ads.spent)&&measured.includes(t));
+ return {rows,counted,measured,paired,missing,undated:missing.length,approved,spent,cost,cross,balance:complete?approved-spent:null};
+}
+function adCrosses(a,period,today){
+ const r=adRunPeriod(a,today);
+ return !!r&&(r.from.slice(0,7)!==r.to.slice(0,7)||!!period&&(r.from<period.from||r.to>period.to));
+}
+function adSelectedPeriod(today){
+ return adPeriodMode==='all'?null:adPeriodMode==='custom'?adCustomPeriod:adMonthPeriod(today,adPeriodMode==='last-month'?-1:0);
+}
+function adSetRange(p,today){
+ adCustomPeriod={from:p.from,to:p.to};
+ adPeriodMode=['this-month','last-month'].find((_,i)=>{
+  const m=adMonthPeriod(today,-i);return m.from===p.from&&m.to===p.to;
+ })||'custom';
+}
+function adSyncRange(today){
+ if(typeof MarketingOverview!=='undefined')MarketingOverview.usePeriod(adSelectedPeriod(today));
+}
+function adPublishedIn(data,period){
+ return data.filter(t=>{
+  const d=t.facebook?.published||t.publishedDate||t.date||t.organic?.updated;
+  return !t.deleted_at&&t.status!==5&&(!period||d>=period.from&&d<=period.to);
+ });
+}
+function renderAds(data,followup=''){
+ const today=calendarToday();
+ const period=adSelectedPeriod(today);
+ const {rows,counted,measured,undated,approved,spent,cost,paired,cross}=adScope(data,period,today);
+ const published=adPublishedIn(data,period);
+const stats=[['งบอนุมัติ',approved,true],['ใช้จริง',spent,true],['ยอดดู',adTotal(measured,'views'),false],['การตอบกลับ',adTotal(measured,'replies'),false],['คอมเมนต์',adTotal(measured,'comments'),false],['คลิก',adTotal(measured,'clicks'),false]];
+$('#view').innerHTML=`<div class="ad-dashboard"><div class="ad-banner"><div><strong>ภาพรวมโฆษณา · Ads</strong><p>กรอกผลโฆษณาของแต่ละคอนเทนต์ แล้วดูภาพรวมแยกตาม BU</p></div><span class="prototype">${typeof KC!=='undefined'&&!KC.demo?'ข้อมูลบันทึกโดยทีม':'ตัวเลขเริ่มต้นเป็นข้อมูลสมมติ'}</span></div>${adPeriodControls(period)}<p class="ad-period-count"><strong>${uniqueContents(counted).length} คอนเทนต์ · ${counted.length} โพสต์ Ads ที่เริ่มยิง</strong>${period?` <span>ช่วง ${formatDate(period.from,true)} – ${formatDate(period.to,true)}</span>`:''}</p><div class="ad-stats">${stats.map(([label,value,money])=>`<div class="stat"><div class="stat-label">${label}</div><div class="stat-value">${adFormat(value,money)}</div><div class="stat-note">${money?'บาท':'ครั้ง · ไม่ใช่คนไม่ซ้ำ'}</div></div>`).join('')}</div><div class="ad-summary"><span>ต้นทุนต่อการตอบกลับ <strong>${adFormat(cost,true)}</strong></span><span>คำนวณจาก ${paired.length} / ${counted.length} โพสต์ที่มีค่าใช้จ่ายและยอดตอบกลับครบ</span></div><p class="ad-hint">ยอดสะสมทั้งโพสต์ · ยิงข้ามเดือนหรือข้ามช่วง ${cross.length} โพสต์ · อย่าบวกยอดรายเดือนเข้าด้วยกัน · “—” = ยังไม่รายงาน${period&&undated?` · มี ${undated} โพสต์ที่ช่วงยิงไม่ครบ ดูได้ใน “ทุกช่วงเวลา”`:''}</p><div class="lower-grid"><section class="panel"><h2>งบใช้จริง เทียบงบอนุมัติ · ตาม BU เจ้าของงาน</h2>${BUS.map((b,i)=>{const group=rows.filter(t=>t.bu===i);if(!group.length)return '';const a=adTotal(group,'approved'),s=adTotal(group.filter(t=>measured.includes(t)),'spent');const width=adNumber(a)&&a>0&&adNumber(s)?Math.min(100,s/a*100):0;return `<div class="progress-item"><div class="progress-text"><span>${buLabel(i,b.name)}</span><span>${adFormat(s,true)} / ${adFormat(a,true)}</span></div><div class="progress-track"><div class="progress-fill" style="width:${width}%;${adNumber(a)&&adNumber(s)&&s>a?'background:#c87958':''}"></div></div>${adNumber(a)&&adNumber(s)&&s>a?'<small class="over-budget">เกินงบ '+adFormat(s-a,true)+'</small>':''}</div>`;}).join('')||'<p class="stat-note">ยังไม่มีรายการโฆษณา</p>'}</section><section class="panel"><h2>ยอดดูแยกตามช่องทาง</h2>${[...new Set(rows.map(t=>t.channel))].map(ch=>{const n=adTotal(measured.filter(t=>t.channel===ch),'views'),total=adTotal(measured,'views');return `<div class="progress-item"><div class="progress-text"><span>${esc(ch)}</span><span>${adFormat(n)} ครั้ง</span></div><div class="progress-track"><div class="progress-fill" style="width:${adNumber(n)&&total>0?n/total*100:0}%"></div></div></div>`;}).join('')||'<p class="stat-note">ยังไม่มีข้อมูลช่องทาง</p>'}</section></div>${resultDetails('ad-post-details',`ผล Ads รายโพสต์ · ${rows.length} รายการ`,rows.length?`<p class="ad-hint">กดชื่อโพสต์เพื่อกรอกหรือแก้ไขยอด</p><div class="ad-table-wrap"><table class="ad-table"><thead><tr><th>คอนเทนต์ / ช่องทาง</th><th>สถานะ Ads</th><th>งบอนุมัติ</th><th>เข้าถึง</th><th>การแสดงผล</th><th>ใช้จริง</th><th>ยอดดู</th><th>ตอบกลับ</th><th>คอมเมนต์</th><th>คลิก</th><th>บาท/ตอบกลับ</th></tr></thead><tbody>${rows.map(t=>`<tr><td><button data-edit="${esc(t.id)}">${esc(t.title)}</button><small>${buLabel(t.bu,BUS[t.bu].short)} · ${esc(t.channel)}${t.sample?' · ตัวอย่าง':''}</small><small>${adPeriodText(t.ads)}${adCrosses(t.ads,period,today)?' · ข้ามช่วง':''}</small></td><td><span class="status">${esc(ADS_PHASE_LABELS[t.ads.phase]||t.ads.phase)}</span></td>${AD_FIELDS.map(([key])=>`<td>${adFormat(t.ads[key],['approved','spent'].includes(key))}</td>`).join('')}<td>${adFormat(adCost(t.ads),true)}</td></tr>`).join('')}</tbody></table></div>`:empty(period?'ไม่มีโพสต์ Ads ที่ยิงในช่วงนี้':'ยังไม่มีคอนเทนต์ที่เปิดการยิงโฆษณา'))}<h3 class="ad-scope-title">ผลโพสต์ · ${period?formatDate(period.from,true)+' – '+formatDate(period.to,true):'ทุกช่วงเวลา'} ตามวันเผยแพร่</h3>${renderOrganic(published,false)}${renderOrganicDetails(published)}${followup?resultDetails('ad-followup-details','รายการติดตามผลหลังโพสต์ · ทุกช่วงเวลา',followup):''}</div>`;
  bindAdPeriod(today);
 }
 function setupAdsEditor(){setupOrganicEditor();const section=document.createElement('section');section.className='ad-editor';section.innerHTML=`<h3>งบและผลโฆษณา</h3><label class="ad-toggle"><input name="adEnabled" type="checkbox"> ยิง Ads ให้คอนเทนต์นี้</label><div id="ad-fields"><div class="form-grid"><label class="field">สถานะโฆษณา<select name="adPhase">${Object.entries(ADS_PHASE_LABELS).map(([value,label])=>`<option value="${esc(value)}">${esc(label)}</option>`).join('')}</select></label><label class="field">วันที่เริ่มยิง<input type="date" name="adStartDate"></label><label class="field">วันที่สิ้นสุด<input type="date" name="adEndDate"></label></div><p class="form-hint">แอดที่กำลังยิงเว้นวันที่สิ้นสุดได้</p><div class="form-grid">${AD_FIELDS.map(([key,label,step])=>`<label class="field">${label}<input name="ad_${key}" type="number" min="0" max="999999999999" step="${step}" placeholder="ยังไม่รายงาน" inputmode="${step==='1'?'numeric':'decimal'}"></label>`).join('')}</div><p class="form-hint">กรอกผล Ads ของช่องทางที่เลือกด้านขวาเท่านั้น ไม่รวมยอด Organic · เว้นว่างเมื่อยังไม่ทราบ และใส่ 0 เมื่อวัดแล้วไม่มีผลลัพธ์</p><div id="ad-live-summary" class="editor-note" aria-live="polite"></div></div>`;$('.editor-main').append(section);field('adEnabled').onchange=updateAdsForm;for(const name of ['adStartDate','adEndDate'])field(name).oninput=syncAdDateValidation;AD_FIELDS.forEach(([k])=>field('ad_'+k).addEventListener('input',updateAdLive));}

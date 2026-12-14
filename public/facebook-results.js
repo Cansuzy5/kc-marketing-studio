@@ -325,19 +325,20 @@ const FacebookResults=(()=>{
   return out;
  }
  function panel(data){
-  const list=posts(data);
+  const period=view==='ads'&&typeof adSelectedPeriod==='function'?adSelectedPeriod(calendarToday()):null;
+  const list=posts(period?adPublishedIn(data,period):data);
   if(!list.length)return;
   const dates=list.map(t=>latest(t).asOf).sort();
   const range=dates[0]===dates.at(-1)?dates[0]:dates[0]+' ถึง '+dates.at(-1);
   const box=document.createElement('section');
   box.className='fb-box';
-  box.innerHTML=`<h3>Facebook · ยอดสะสมจาก ${list.length} โพสต์</h3>
+  box.innerHTML=`<h3>Facebook · ยอดสะสมจาก ${list.length} โพสต์${period?` · เผยแพร่ ${formatDate(period.from,true)} – ${formatDate(period.to,true)}`:""}</h3>
    <p>วันที่เก็บยอด ${esc(range)} · อาจรวม Ads · ผู้ชมอาจซ้ำระหว่างโพสต์</p>${grid(totals(list))}
    <details><summary>ดูผลรายโพสต์และประวัติ</summary><div class="fb-items">${list.sort((a,b)=>b.facebook.published.localeCompare(a.facebook.published)).map(t=>
     `<button type="button" data-fb-task="${esc(t.id)}">${esc(t.facebook.published)} · ${esc(t.title)} <b>${fmt(latest(t).metrics.views)} ดู ↗</b></button>`).join('')}</div></details>`;
   box.querySelectorAll('button').forEach(b=>b.onclick=()=>openEditor(b.dataset.fbTask));
   const container=document.querySelector('#view');
-  if(view==='ads')container.prepend(box);else container.append(box);
+  container.append(box);
  }
  function parseExcel(bytes){
   const book=XLSX.read(bytes,{type:'array',sheets:0,sheetRows:10002,cellFormula:false});
