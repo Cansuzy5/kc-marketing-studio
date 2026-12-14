@@ -48,3 +48,14 @@
  .fb-row{padding:10px}
  .fb-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+#fb-import .fb-pair{align-items:flex-start;gap:20px}
+.fb-source{white-space:pre-line;margin:10px 0;font-size:14px}
+.fb-candidate{display:flex;align-items:flex-start;gap:12px;margin:8px 0;border-radius:10px;padding:12px;background:#f3f7f5}
+.fb-candidate>div{min-width:0;flex:1}
+.fb-candidate img{width:clamp(62px,8vw,106px);aspect-ratio:1;object-fit:contain;background:white;border-radius:7px}
+.fb-candidate strong,.fb-candidate small{display:block}
+.fb-candidate small{color:#547069;margin-top:3px;font-size:12px}
+.fb-candidate .fb-why{color:#155844;font-weight:600}
+.fb-candidate .secondary{padding:6px 13px;display:block;margin-top:8px}
+.fb-search summary{color:#235b56;font-size:12px}
+.fb-search[open]{padding:8px;background:#f7f8fa;border-radius:10px}

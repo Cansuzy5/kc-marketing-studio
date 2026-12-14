@@ -83,48 +83,114 @@ const FacebookResults=(()=>{
    return r;
   });
  }
+ // Compare Thai text without depending on word boundaries. Use the opening lines
+ // separately so a repeated address, phone number or hashtag block cannot win alone.
+ const clean=v=>norm(String(v||'').replace(/https?:\/\/\S+/gi,' ').replace(/#[^\s#]+/g,' ')).replace(/[^\p{L}\p{M}\p{N}]/gu,'');
+ function profile(value){
+  const text=clean(value).slice(0,450),start=text.slice(0,96),grams=new Set();
+  for(let i=2;i<start.length;i++)grams.add(start.slice(i-2,i+1));
+  return {text,grams};
+ }
+ function similarity(a,b){
+  const short=a.text.length<=b.text.length?a:b,long=short===a?b:a;
+  if(short.text.length<6)return 0;
+  if(short.text===long.text)return 1;
+  if(long.text.startsWith(short.text))return .94;
+  if(long.text.slice(0,160).includes(short.text))return .86;
+  let overlap=0;
+  for(const gram of short.grams)if(long.grams.has(gram))overlap++;
+  return 2*overlap/(short.grams.size+long.grams.size);
+ }
+ function evidence(row,item,pageBu){
+  const {r,body}=row,{t,caption,title}=item;
+  const gap=Math.abs(row.day-item.day);
+  const same=gap===0,near=gap<=2,bu=pageBu.has(t.bu);
+  const cap=similarity(body,caption),hook=similarity(body,title);
+  const strongCaption=cap>=.90&&Math.min(body.text.length,caption.text.length)>=16;
+  const strongTitle=hook>=.86&&title.text.length>=13&&body.text.length>=13;
+  const textScore=Math.max(cap,hook*.94);
+  const score=Math.round(textScore*65)+(same?26:near?10:0)+(bu?12:0);
+  const reasons=[];
+  if(bu)reasons.push('เพจตรงกับ BU');
+  if(same)reasons.push(t.publishedDate?'วันโพสต์ตรงกัน':'ตรงวันตามแผน');
+  else if(near)reasons.push('วันใกล้กัน');
+  if(cap>=.4||hook>=.4)reasons.push(cap>=hook?(cap===1?'แคปชันตรงกัน':'แคปชันคล้ายกัน'):'หัวข้อตรงกับข้อความ');
+  if(t.postUrl)reasons.push('ตรวจลิงก์เดิม');
+  const plausible=(bu||!pageBu.size)&&(same||textScore>=.4||near&&textScore>=.24);
+  const strong=same&&bu&&pageBu.size===1&&(strongCaption||strongTitle)
+   &&!r.shared&&!t.postUrl&&(t.status===3||t.status===4||cap===1&&body.text.length>=28);
+  return {t,score,strong,plausible,why:reasons.join(' · ')};
+ }
  function match(rows,all,pool,businesses){
-  const known=new Map(),links=new Map();
+  const known=new Map(),links=new Map(),pageOwners=new Map();
   const add=(map,k,t)=>{if(!k)return;if(!map.has(k))map.set(k,new Set());map.get(k).add(t);};
   for(const t of all){
-   if(t.facebook){add(known,key(t.facebook),t);add(links,canonical(t.facebook.url),t);}
+   if(t.facebook){
+    add(known,key(t.facebook),t);
+    add(links,canonical(t.facebook.url),t);
+    add(pageOwners,t.facebook.pageId,t.bu);
+   }
    add(links,canonical(t.postUrl),t);
   }
   const available=pool.filter(t=>t.channel==='Facebook'&&!t.deleted_at&&t.status!==5);
-  const allowed=new Set(available);
-  const free=available.filter(t=>!t.facebook);
+  const allowed=new Set(available),reserved=new Set(),assigned=new Map();
+  // Resolve explicit identities across the entire file before considering any text match.
   const plans=rows.map(r=>{
-   const byId=known.get(key(r)),byUrl=links.get(canonical(r.url));
-   const exact=[...new Set([...(byId||[]),...(byUrl||[])])];
-   const plan={r,choices:[],id:'',checked:false};
-   if(exact.some(t=>!allowed.has(t)||t.facebook&&key(t.facebook)!==key(r)))return {...plan,blocked:'รหัสหรือลิงก์ขัดกัน หรืออยู่นอกตัวกรอง'};
-   if(exact.length){
-    plan.choices=exact;
-    if(exact.length===1){
-     const t=exact[0];
-     plan.id=t.id;
-     plan.reason=byId?'รหัสโพสต์ตรงกัน':'ลิงก์ตรงกัน';
-     plan.auto=!r.shared&&(!t.publishedDate||t.publishedDate===r.date)&&(!t.postUrl||canonical(t.postUrl)===canonical(r.url));
-    }else plan.reason='ลิงก์ซ้ำในระบบ';
+   const byId=known.get(key(r)),url=canonical(r.url);
+   const numeric='/'+r.pageId+'/posts/'+r.postId;
+   const exact=[...new Set([...(byId||[]),...(links.get(url)||[]),...(links.get(numeric)||[])])];
+   const p={r,choices:[],id:'',checked:false,suggestions:[]};
+   if(!exact.length)return p;
+   for(const t of exact)reserved.add(t.id);
+   if(exact.some(t=>!allowed.has(t)||t.facebook&&key(t.facebook)!==key(r)))return {...p,blocked:'รหัสหรือลิงก์ขัดกัน หรืออยู่นอกตัวกรอง'};
+   p.choices=exact;
+   if(exact.length===1){
+    const t=exact[0],existing=canonical(t.postUrl);
+    p.id=t.id;
+    add(assigned,t.id,p);
+    p.reason=byId?'รหัสโพสต์ตรงกัน':existing===numeric?'รหัสเพจและโพสต์ตรงกัน':'ลิงก์ตรงกัน';
+    const remembered=byId&&t.facebook.published===r.date&&t.facebook.pairedDate===(t.publishedDate||'')
+     &&t.facebook.pairedLink===(t.postUrl?existing:'')&&(!t.postUrl||!!existing);
+    p.auto=!!remembered||(!r.shared||!!byId)&&(!t.publishedDate||t.publishedDate===r.date)
+     &&(!t.postUrl||!!existing&&(existing===url||existing===numeric||!!byId&&existing===canonical(t.facebook.url)));
    }else{
-    const title=norm(r.title);
-    const ranked=free.map(t=>{
-     const same=(t.publishedDate||t.date)===r.date;
-     const caption=[t.caption,t.title].map(norm).some(v=>v.length>=6&&(title.includes(v)||title.length>=6&&v.includes(title)));
-     const business=businesses[t.bu]?.short;
-     const page=business&&norm(r.page).includes(norm(business));
-     return {t,score:(same?4:0)+(caption?6:0)+(page?1:0)};
-    }).sort((a,b)=>b.score-a.score);
-    plan.choices=ranked.map(x=>x.t);
-    plan.suggested=ranked.filter(x=>x.score>=4).length;
-    plan.reason=plan.suggested?'ตรวจวันที่และแคปชัน':'ไม่พบคู่ชัดเจน';
+    p.reason='ลิงก์ซ้ำในระบบ';
+    p.suggestions=exact.slice(0,3).map(t=>({t,why:'ลิงก์ตรงกันหลายงาน'}));
    }
-   return plan;
+   return p;
   });
-  const reserved=new Set(plans.flatMap(p=>p.id?[p.id]:[]));
+  const free=available.filter(t=>!t.facebook&&!reserved.has(t.id)).map(t=>({
+   t,day:Date.parse(t.publishedDate||t.date)/86400000,caption:profile(t.caption),title:profile(t.title)
+  }));
+  const contenders=new Map();
   for(const p of plans){
-   if(!p.id&&!p.blocked)p.choices=p.choices.filter(t=>!reserved.has(t.id));
-   if(p.id&&plans.some(x=>x!==p&&x.id===p.id))p.blocked='พบหลายโพสต์ตรงกับงานเดียวกัน';
+   if(p.id&&assigned.get(p.id).size>1)p.blocked='พบหลายโพสต์ตรงกับงานเดียวกัน';
+   if(p.blocked||p.choices.length)continue;
+   const r=p.r,page=clean(r.page),owners=new Set(pageOwners.get(r.pageId));
+   businesses.forEach((b,i)=>{
+    if([b.name,b.short].some(v=>clean(v).length>=3&&page.includes(clean(v))))owners.add(i);
+   });
+   const row={r,body:profile(r.title),day:Date.parse(r.date)/86400000};
+   const ranked=free.map(item=>evidence(row,item,owners)).filter(x=>x.plausible).sort((a,b)=>b.score-a.score);
+   p.suggestions=ranked.slice(0,3);
+   const first=ranked[0],front=new Set(p.suggestions.map(s=>s.t));
+   p.choices=[...front,...free.filter(item=>!front.has(item.t)).map(item=>item.t)];
+   p.reason=first?'แนะนำจากข้อมูลในงาน':'ไม่พบคู่ชัดเจน';
+   if(!first)continue;
+   // A close runner-up on either side leaves the final choice to the reviewer.
+   for(const candidate of ranked){
+    if(candidate.score<first.score-12)break;
+    add(contenders,candidate.t.id,p);
+   }
+   if(first.strong&&(!ranked[1]||first.score-ranked[1].score>=12)){
+    p.proposed=first;
+   }
+  }
+  for(const p of plans){
+   if(!p.proposed)continue;
+   const {t,why}=p.proposed;
+   if(contenders.get(t.id).size!==1){p.reason='หลายโพสต์คล้ายงานเดียวกัน';continue;}
+   p.id=t.id;p.auto=true;p.inferred=true;p.reason=why;
   }
   return plans;
  }
@@ -137,14 +203,14 @@ const FacebookResults=(()=>{
   const entries=Object.entries(r.metrics);
   if(old?.asOf===day&&entries.every(([k,n])=>old.metrics[k]===n))return {stop:'ยอดเท่าเดิม'};
   const decrease=old&&entries.some(([k,n])=>n<old.metrics[k]);
-  const caution=decrease?'ยอดลดลง':old?.asOf===day?'ผลเปลี่ยนในวันเดียวกัน':r.shared?'โพสต์แชร์ / ข้ามเพจ':!p.auto?'โปรดตรวจคู่โพสต์':'';
+  const caution=decrease?'ยอดลดลง':old?.asOf===day?'ผลเปลี่ยนในวันเดียวกัน':r.shared&&!p.auto?'โพสต์แชร์ / ข้ามเพจ':!p.auto?'โปรดตรวจคู่โพสต์':'';
   return {t,caution};
  }
  function update(t,r,day){
   const history=t.facebook?.history||[];
   const metrics={...latest(t)?.metrics,...r.metrics};
   const snapshot={asOf:day,recordedAt:new Date().toISOString(),metrics,reported:Object.keys(r.metrics)};
-  return {pageId:r.pageId,postId:r.postId,page:r.page,url:r.url,published:r.date,shared:r.shared,history:[...history,snapshot]};
+  return {pageId:r.pageId,postId:r.postId,page:r.page,url:r.url,published:r.date,shared:r.shared,pairedLink:canonical(t.postUrl),pairedDate:t.publishedDate||'',history:[...history,snapshot]};
  }
 
  const compact={...labels,seconds:'ดูรวม (วิ.)',average:'เฉลี่ย (วิ.)',clicks:'คลิก',comments:'คอมเมนต์'};
@@ -204,9 +270,9 @@ const FacebookResults=(()=>{
     <label>วันที่เก็บยอดในไฟล์<input type="date" required></label>
     <label>จับคู่กับงานใน BU<select data-scope></select></label>
    </div>
-   <div class="fb-hint">ใช้วันที่ดึงข้อมูลจริง · ตัวเลขเป็นยอดสะสมของโพสต์ แยกจาก Ads, Organic และรอบ 3/7 วัน ไม่มีการสร้างงานหรือแก้แผนเดิม</div>
+   <div class="fb-hint">ระบบเลือกคู่ที่ชัดเจนให้ก่อน · ตรวจเพจ วัน และข้อความก่อนยืนยัน · แยกยอดสะสมจาก Ads, Organic และรอบ 3/7 วัน</div>
    <div data-summary aria-live="polite"></div>
-   <div class="fb-nav" hidden><select aria-label="กรองผลการจับคู่" data-filter><option value="all">ทุกรายการ</option><option value="ready">เลือกแล้ว</option><option value="review">รอตรวจ / ยังไม่เลือก</option><option value="shared">โพสต์แชร์</option><option value="skip">ข้าม</option></select><button class="secondary" data-prev>‹ ก่อนหน้า</button><span></span><button class="secondary" data-next>ถัดไป ›</button></div>
+   <div class="fb-nav" hidden><select aria-label="กรองผลการจับคู่" data-filter><option value="all">ทุกรายการ</option><option value="ready">เลือกแล้ว</option><option value="inferred">จับคู่จากข้อความ</option><option value="review">รอตรวจ / ยังไม่เลือก</option><option value="shared">โพสต์แชร์</option><option value="skip">ข้าม</option></select><button class="secondary" data-prev>‹ ก่อนหน้า</button><span></span><button class="secondary" data-next>ถัดไป ›</button></div>
    <div class="fb-list"></div>
    <div class="dialog-foot"><span role="status" data-note></span><button class="primary" data-save disabled>ยืนยันอัปเดต</button></div>`;
   document.body.append(d);
@@ -226,7 +292,7 @@ const FacebookResults=(()=>{
    const count=k=>plans.filter(p=>group(p)===k).length;
    const ready=count('ready');
    const conflict=new Set(plans.filter(p=>p.checked).map(p=>p.id)).size!==ready;
-   q('[data-summary]').textContent=plans.length?`${plans.length} โพสต์  ·  เลือกแล้ว ${ready}  ·  รอตรวจ ${count('review')}  ·  ข้าม/เสร็จ ${count('skip')}  ·  แชร์ ${plans.filter(p=>p.r.shared).length}`:'';
+   q('[data-summary]').textContent=plans.length?`${plans.length} โพสต์  ·  เลือกแล้ว ${ready}  ·  รอตรวจ ${count('review')}  ·  ข้าม/เสร็จ ${count('skip')}  ·  จับคู่จากข้อความ ${plans.filter(p=>p.inferred).length}`:'';
    save.disabled=busy||!ready||conflict||!day.value||!day.validity.valid;
    save.textContent='ยืนยันอัปเดต '+ready+' โพสต์'+(ready&&day.value?' · '+day.value:'');
    if(conflict)note.textContent='เลือกงานเดิมซ้ำ กรุณาเลือกเพียงหนึ่งโพสต์ต่องาน';
@@ -240,26 +306,49 @@ const FacebookResults=(()=>{
    return '<option value="">เลือกงานที่ตรงกัน ('+matches.length+')</option>'+visible.map(t=>
     `<option value="${esc(t.id)}" ${t.id===p.id?'selected':''}>${esc([BUS[t.bu]?.short,t.unit,t.publishedDate||t.date,t.title,t.postCode].filter(Boolean).join(' · '))}</option>`).join('');
   }
+  function candidate(t,why,action=''){
+   const file=t.files?.find(f=>f.type?.startsWith('image/')&&(f.thumbUrl||f.url));
+   const img=file?.thumbUrl||file?.url;
+   const preview=img&&/^(https:\/\/|blob:|data:image\/(?:jpeg|png|webp|gif);)/i.test(img)
+    ?`<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'';
+   return `<div class="fb-candidate">${preview}<div>
+    <strong>${esc(t.title)}</strong>
+    <small>${esc([BUS[t.bu]?.short,t.unit,t.publishedDate||t.date,t.postCode].filter(Boolean).join(' · '))}</small>
+    ${why?`<small class="fb-why">${esc(why)}</small>`:''}
+    ${t.caption?`<details><summary>${esc(t.caption.slice(0,82))}</summary>${esc(t.caption)}</details>`:''}
+    ${canonical(t.postUrl)?`<a target="_blank" rel="noopener noreferrer" href="${esc(t.postUrl)}">ลิงก์เดิม ↗</a>`:''}
+    ${action}</div></div>`;
+  }
   function card(p){
    const {stop,caution}=evaluate(p,day.value),r=p.r,t=p.choices.find(x=>x.id===p.id);
    const box=document.createElement('article');
    box.className='fb-row';
+   const selectable=!p.done&&!p.blocked&&p.choices.length;
    const status=p.done?'บันทึกแล้ว':p.blocked||p.reason||'ตรวจสอบ';
+   const suggestions=selectable&&!t?p.suggestions.filter(s=>p.choices.includes(s.t)):[];
    box.innerHTML=`<div class="fb-pair"><div><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.page)} ↗</a> · ${esc(r.time)} ${r.shared?'· แชร์':''}
-    <details><summary>${esc(r.title.slice(0,90)||r.postId)}</summary>${esc(r.title)}<br>ID ${esc(r.postId)}</details></div>
+    <p class="fb-source">${esc(r.title.slice(0,220)||r.postId)}</p>
+    <details><summary>ดูข้อความเต็มและรหัสโพสต์</summary>${esc(r.title)}<br>ID ${esc(r.postId)}</details></div>
     <div><b>${esc(status)}</b>
-    ${!p.done&&!p.blocked&&p.choices.length?`${p.choices.length>1?'<input type="search" placeholder="ค้นหาชื่อ รหัส วันที่ หรือลิงก์" aria-label="ค้นหางาน">':''}<select aria-label="จับคู่กับงาน">${options(p)}</select>`:''}
-    ${t?`<div>${esc(t.title)} · ${esc(t.publishedDate||t.date)} ${canonical(t.postUrl)?`<a target="_blank" rel="noopener noreferrer" href="${esc(t.postUrl)}">ลิงก์เดิม ↗</a>`:''}</div>`:''}</div></div>
+    ${t?candidate(t,''):suggestions.map(({t,why})=>candidate(t,why,`<button type="button" class="secondary" data-pick="${esc(t.id)}">จับคู่กับงานนี้</button>`)).join('')}
+    ${selectable?`<details class="fb-search" ${!t&&!suggestions.length?'open':''}><summary>${t?'เปลี่ยนคู่ / ยกเลิก':'ค้นหางานเอง'} · ${p.choices.length} งาน</summary>${p.choices.length>1?'<input type="search" placeholder="ชื่อ รหัส วันที่ หรือลิงก์" aria-label="ค้นหางาน">':''}<select aria-label="จับคู่กับงาน">${options(p)}</select></details>`:''}
+    </div></div>
     ${grid(r.metrics,latest(t)?.metrics)}
-    <label class="fb-check"><input type="checkbox" ${p.checked?'checked':''} ${stop||p.done?'disabled':''}>${esc(p.done?'บันทึกแล้ว':stop||(caution?caution+' · ตรวจแล้ว ยืนยันคู่นี้':'อัปเดตโพสต์นี้'))}</label>`;
+    <label class="fb-check"><input type="checkbox" ${p.checked?'checked':''} ${stop||p.done?'disabled':''}>${esc(p.done?'บันทึกแล้ว':stop||(caution?caution+' · ตรวจแล้ว ยืนยันคู่นี้':p.inferred?'ระบบจับคู่ให้แล้ว · ตรวจสอบก่อนยืนยัน':'อัปเดตโพสต์นี้'))}</label>`;
    const sel=box.querySelector('select'),input=box.querySelector('[type=search]');
+   function pick(id){
+    p.id=id;p.checked=false;p.auto=false;p.inferred=false;
+    p.reason=id?'เลือกคู่เอง':'เลือกงานที่ตรงกัน';
+    note.textContent='';box.replaceWith(card(p));summary();
+   }
    if(input)input.oninput=()=>sel.innerHTML=options(p,input.value);
-   if(sel)sel.onchange=()=>{p.id=sel.value;p.checked=false;note.textContent='';box.replaceWith(card(p));summary();};
-   box.querySelector('[type=checkbox]').onchange=e=>{p.checked=e.target.checked;note.textContent='';summary();};
+   if(sel)sel.onchange=()=>pick(sel.value);
+   box.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>pick(b.dataset.pick));
+   box.querySelector('[type=checkbox]').onchange=e=>{p.checked=e.target.checked;p.excluded=!p.checked;note.textContent='';summary();};
    return box;
   }
   function draw(){
-   const visible=plans.filter(p=>filter.value==='all'||(filter.value==='shared'?p.r.shared:group(p)===filter.value));
+   const visible=plans.filter(p=>filter.value==='all'||(filter.value==='shared'?p.r.shared:filter.value==='inferred'?p.inferred:group(p)===filter.value));
    const pages=Math.max(1,Math.ceil(visible.length/size));
    page=Math.min(pages-1,Math.max(0,page));
    nav.hidden=!plans.length;
@@ -299,7 +388,7 @@ const FacebookResults=(()=>{
    note.textContent='';
    for(const p of plans){
     const {stop,caution}=evaluate(p,day.value);
-    p.checked=!!(!p.done&&p.auto&&!stop&&!caution);
+    p.checked=!!(!p.done&&!p.excluded&&p.auto&&!stop&&!caution);
    }
    draw();
   };
@@ -342,7 +431,7 @@ const FacebookResults=(()=>{
      // A manual link now belongs to this post. Remove it from the remaining choices.
      for(const other of plans)if(!other.done){
       other.choices=other.choices.filter(x=>x.id!==t.id);
-      if(other.id===t.id)other.id='';
+      if(other.id===t.id){other.id='';other.auto=false;other.inferred=false;other.reason='งานนี้จับคู่ไปแล้ว';}
      }
     }
    }catch(e){problem=e.message;}

@@ -79,3 +79,36 @@ async function checkCloud(){
  console.log('PASS cloud version conflict and attachment preservation');
 }
 checkCloud().catch(e=>{console.error(e);process.exitCode=1;});
+
+// One-to-one Thai matching without Facebook links.
+const promo={...r,title:'💚 มื้อพิเศษที่สวนอาหาร ริมน้ำสำหรับทุกครอบครัว! #เพจตัวอย่าง',url:'https://www.facebook.com/example/posts/pfbid123'};
+const posted={...t,status:3,postUrl:'',caption:'มื้อพิเศษที่สวนอาหารริมน้ำ สำหรับทุกครอบครัว'};
+const inferred=plan([posted],promo);
+assert.equal(inferred.id,posted.id);
+assert.ok(inferred.auto&&inferred.inferred);
+assert.equal(plan([{...posted,title:'มื้อพิเศษที่สวนอาหารริมน้ำ',caption:''}],promo).auto,true);
+assert.equal(plan([{...posted,caption:'มื้อพิเศษที่สวนอาหารริมน้ำ สำหรับทุกครอบครับ'}],promo).auto,true);
+assert.equal(plan([{...posted,caption:'โปรโมชั่นอื่น'}],promo).id,'');
+assert.equal(plan([posted],{...promo,page:'อีกธุรกิจ'}).id,'');
+assert.equal(plan([posted],{...promo,shared:true}).id,'');
+assert.equal(plan([{...posted,postUrl:'https://facebook.com/example/posts/another'}],promo).id,'');
+assert.equal(plan([{...posted,postUrl:'https://facebook.com/123/posts/'+promo.postId}],promo).auto,true);
+assert.equal(plan([{...posted,publishedDate:'2026-11-29'}],promo).id,'');
+assert.equal(plan([{...posted,status:5}],promo).choices.length,0);
+const duplicate=plan([posted,{...posted,id:'another'}],promo);
+assert.equal(duplicate.id,'');
+assert.equal(duplicate.suggestions.length,2);
+const pair=[promo,{...promo,postId:'777',url:'https://www.facebook.com/reel/77'}];
+const conflict=fb.match(pair,[posted],[posted],[{short:'ร้าน'}]);
+assert.ok(conflict.every(p=>!p.id));
+const linked={...posted,postUrl:pair[1].url};
+const prioritized=fb.match(pair,[linked],[linked],[{short:'ร้าน'}]);
+assert.equal(prioritized[0].choices.length,0);
+assert.equal(prioritized[1].id,linked.id);
+assert.equal(plan([{...posted,facebook:fb.update(posted,promo,day)}],promo).auto,true);
+console.log('PASS matching without links, Thai copy, competing matches, page/date and explicit link precedence');
+
+const manual={...posted,postUrl:'https://www.facebook.com/share/p/opaque/',publishedDate:'2026-12-01'};
+const remembered={...manual,facebook:fb.update(manual,promo,day)};
+assert.equal(plan([remembered],promo).auto,true);
+assert.equal(plan([{...remembered,postUrl:'https://www.facebook.com/share/p/new/'}],promo).auto,false);
