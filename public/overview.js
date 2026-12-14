@@ -1,0 +1,328 @@
+'use strict';
+// One measured post per channel and identity. Never use a title as an identity.
+const MarketingOverview=(()=>{
+ const num=Number.isFinite;
+ const fields=['views','viewers','reach','impressions','replies','clicks','comments','shares','reactions','spent','seconds','average'];
+ const has=m=>fields.some(k=>num(m?.[k]));
+ function sum(values){
+  const valid=values.filter(num);
+  return valid.length?valid.reduce((a,b)=>a+b,0):null;
+ }
+ function ratio(rows,n,d,factor=1){
+  const paired=rows.filter(r=>num(r[n])&&num(r[d]));
+  const denominator=sum(paired.map(r=>r[d]));
+  return denominator>0?factor*sum(paired.map(r=>r[n]))/denominator:null;
+ }
+ function identities(t){
+  const f=t.facebook,keys=['id:'+t.id],ch=t.channel;
+  if(f?.pageId&&f.postId)keys.push('Facebook:FB-'+f.pageId+'_'+f.postId);
+  if(t.postCode)keys.push(ch+':'+t.postCode);
+  for(const url of [t.postUrl,f?.url]){
+   if(!url)continue;
+   const canonical=ch==='Facebook'?FacebookResults.canonical(url):/^https?:\/\//i.test(url)?url.trim():'';
+   if(canonical)keys.push(ch+':url:'+canonical);
+  }
+  return keys;
+ }
+ function unify(list){
+  const map=new Map(),groups=new Set();
+  for(const t of list){
+   if(t.deleted_at||t.status===5)continue;
+   const keys=identities(t),hits=[...new Set(keys.map(k=>map.get(k)).filter(Boolean))];
+   const g=hits.shift()||{items:[],keys:[]};
+   for(const other of hits){groups.delete(other);g.items.push(...other.items);g.keys.push(...other.keys);}
+   g.items.push(t);g.keys.push(...keys);groups.add(g);
+   for(const k of g.keys)map.set(k,g);
+  }
+  return [...groups].map(({items})=>{
+   const t=items.find(i=>!i.facebookImport?.unplanned)||items[0];
+   const latest=i=>i?.facebook?.history?.at(-1);
+   const source=items.filter(latest).sort((a,b)=>latest(b).asOf.localeCompare(latest(a).asOf)||String(latest(b).recordedAt).localeCompare(String(latest(a).recordedAt)))[0];
+   function manual(kind){
+    const data=items.map(i=>i[kind]).filter(m=>m&&(kind!=='ads'||m.enabled)&&has(m))
+     .sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||'')));
+    const out={...data[0]};
+    for(const k of fields)out[k]=data.find(m=>num(m[k]))?.[k]??null;
+    return out;
+   }
+   return {t,ids:items.map(i=>i.id),organic:manual('organic'),paid:manual('ads'),source,fb:latest(source)?.metrics||{}};
+  });
+ }
+ // Assign lifetime results to a publication cohort, never add successive snapshots.
+ function project(groups,mode='all',channel='all',leads=null){
+  const rows=[];
+  for(const {t,ids,source,organic,paid,fb} of groups){
+   if(channel!=='all'&&t.channel!==channel)continue;
+   const o=['all','organic'].includes(mode)?organic:{};
+   const a=['all','ads'].includes(mode)?paid:{};
+   const f=['all','file'].includes(mode)?fb:{};
+   if(!has(o)&&!has(a)&&!has(f))continue;
+   const date=source?.facebook.published||t.publishedDate||t.date||a.startDate||o.updated||a.updated;
+   if(!/^\d{4}-\d\d-\d\d$/.test(date))continue;
+   const m={};
+   for(const k of fields)m[k]=num(f[k])?f[k]:sum([o[k],a[k]]);
+   // Lifetime Facebook already includes paid activity. Cost ratios always use paid inputs.
+   const engagement=['reactions','comments','shares','clicks'].every(k=>num(m[k]))
+    ?sum([m.reactions,m.comments,m.shares,m.clicks]):null;
+   rows.push({...m,engagement,date,t,source,channel:t.channel,bu:t.bu,group:{t,ids,source,organic,paid,fb},
+    label:[has(o)&&'Organic',has(a)&&'Ads',has(f)&&'Facebook'].filter(Boolean).join(' + '),
+    adViews:a.views,adReplies:a.replies,adClicks:a.clicks,adImpressions:a.impressions,orgViews:o.views,
+    leads:leads?ids.reduce((n,id)=>n+(leads.get(id)||0),0):null,
+    cpr:ratio([a],'spent','replies'),asOf:has(f)?source.facebook.history.at(-1).asOf:''});
+  }
+  return rows.sort((x,y)=>y.date.localeCompare(x.date));
+ }
+ function summary(rows){
+  const result={posts:rows.length,contents:new Set(rows.map(r=>r.t.contentCode||r.t.id)).size};
+  for(const k of [...fields,'adViews','orgViews','adReplies','adClicks','engagement','leads'])result[k]=sum(rows.map(r=>r[k]));
+  return {...result,cpr:ratio(rows,'spent','adReplies'),cpc:ratio(rows,'spent','adClicks'),ctr:ratio(rows,'adClicks','adImpressions',100)};
+ }
+ const iso=n=>new Date(n).toISOString().slice(0,10);
+ const day=86400000;
+ function period(month,from,to){
+  if(from&&to){
+   const span=(Date.parse(to)-Date.parse(from))/day+1;
+   return {from,to,prevStart:iso(Date.parse(from)-span*day),prevEnd:iso(Date.parse(from)-day),span};
+  }
+  const [y,m]=month.split('-').map(Number);
+  const start=Date.UTC(y,m-1,1),end=Date.UTC(y,m,1),prev=Date.UTC(y,m-2,1);
+  return {from:iso(start),to:iso(end-day),prevStart:iso(prev),prevEnd:iso(start-day),span:(end-start)/day};
+ }
+ const between=(list,start,end)=>list.filter(r=>r.date>=start&&r.date<=end);
+ const state={month:'',from:'',to:'',channel:'all',mode:'all',metric:'views',rank:'views',page:0};
+ const fmt=(n,currency=false)=>num(n)?(currency?'฿':'')+n.toLocaleString('th-TH',{maximumFractionDigits:2,minimumFractionDigits:currency?2:0}):'—';
+ const money=['spent','cpr','cpc'];
+ const value=(k,n)=>fmt(n,money.includes(k))+(k==='ctr'&&num(n)?'%':'');
+ const label={views:'ยอดดู',adViews:'ยอดดู Ads',orgViews:'ยอดดู Organic',spent:'ค่าโฆษณา',clicks:'คลิก',replies:'ตอบกลับ',adReplies:'ตอบกลับ Ads',adClicks:'คลิก Ads',cpr:'ต้นทุนต่อการตอบกลับ Ads',cpc:'CPC',ctr:'CTR',engagement:'การมีส่วนร่วม',posts:'โพสต์',contents:'คอนเทนต์',viewers:'ผู้ชมรายโพสต์',reach:'การเข้าถึง',impressions:'การแสดงผล',leads:'Leads ที่เชื่อมโยง',comments:'คอมเมนต์',shares:'แชร์',reactions:'ความรู้สึก',seconds:'เวลารับชม (วิ.)',average:'ดูเฉลี่ย (วิ.)'};
+ const options=(entries,selected)=>entries.map(([id,title])=>`<option value="${esc(id)}" ${selected===id?'selected':''}>${esc(title)}</option>`).join('');
+ const choices=(keys,sel)=>options(keys.map(k=>[k,label[k]]),sel);
+ const selectable=['views','clicks','replies','engagement','spent','adViews','leads','comments','shares','reactions'];
+ const colors=['#ee886d','#2d9c82','#87d8af','#efbd57'];
+ const dateText=d=>new Date(d+'T12:00:00').toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'2-digit'});
+ function change(k,x,y){
+  if(!num(x)||!num(y)||y===0)return '<small>ไม่มีฐานเปรียบเทียบ</small>';
+  const delta=(x-y)*100/y;
+  const tone=delta===0||k==='spent'?'':(delta>0)!==money.includes(k)?'gain':'loss';
+  return `<small class="${tone}">${delta>0?'↑ +':delta<0?'↓ ':''}${delta.toFixed(1)}% <span>เทียบช่วงก่อน</span></small>`;
+ }
+ function kpis(now,prior){
+  const main=state.mode==='ads'?['spent','adViews','adReplies','adClicks','cpr']:state.mode==='all'?['spent','views','replies','clicks','cpr']:['posts','views','engagement','clicks','viewers'];
+  const more=['contents','posts','orgViews','adViews','adReplies','reach','impressions','engagement','leads','ctr','cpc','comments','shares','reactions','viewers'].filter(k=>!main.includes(k)&&(!['file','organic'].includes(state.mode)||!['adViews','adReplies','ctr','cpc'].includes(k)));
+  return `<div class="mk-kpis">${main.map(k=>`<article><span>${label[k]}</span><strong>${value(k,now[k])}</strong>${change(k,now[k],prior[k])}</article>`).join('')}</div>
+  <details class="mk-more"><summary>ตัวชี้วัดเพิ่มเติม · ${now.posts} โพสต์ที่มีผล · ${fmt(now.engagement)} การมีส่วนร่วม · ${fmt(now.leads)} Leads</summary><div>${more.map(k=>`<div>${label[k]}<b>${value(k,now[k])}</b>${change(k,now[k],prior[k])}</div>`).join('')}</div></details>`;
+ }
+ function trend(current,prior,p){
+  const k=state.metric,wide=p.span>62,step=wide?Math.ceil(p.span/31):1;
+  const size=Math.max(p.span,1+(Date.parse(p.prevEnd)-Date.parse(p.prevStart))/day);
+  function series(rows,start,end){
+   const points=[];
+   for(let i=0;i<size;i+=step){
+    const date=iso(Date.parse(start)+i*day);
+    if(date>end)break;
+    const last=iso(Math.min(Date.parse(end),Date.parse(date)+(step-1)*day));
+    points.push({date,n:sum(between(rows,date,last).map(r=>r[k])),i});
+   }
+   return points;
+  }
+  const sets=[series(prior,p.prevStart,p.prevEnd),series(current,p.from,p.to)];
+  const peak=Math.max(1,...sets.flat().map(pt=>pt.n||0));
+  const scale=10**Math.max(0,Math.floor(Math.log10(peak))-1);
+  const max=Math.ceil(peak/(4*scale))*4*scale,x=i=>62+595*i/Math.max(1,size-1),y=n=>166-144*n/max;
+  const axis=Array.from({length:5},(_,i)=>`<line x1="62" x2="657" y1="${22+i*36}" y2="${22+i*36}" stroke="#e5eee9"/><text x="55" y="${27+i*36}" text-anchor="end">${new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(max*(4-i)/4)}</text>`).join('');
+  const ticks=sets[1].filter((pt,i,a)=>i%Math.max(1,Math.ceil(a.length/6))===0).map(pt=>`<text x="${x(pt.i)}" y="193" text-anchor="middle">${pt.date.slice(8)}/${pt.date.slice(5,7)}</text>`).join('');
+  const lines=sets.map((set,j)=>{
+   const pts=set.filter(pt=>num(pt.n)),color=j?'#147866':'#e98769';
+   return `<polyline fill="none" stroke="${color}" stroke-width="2.6" stroke-linejoin="round" ${j?'':'stroke-dasharray="5 6"'} points="${pts.map(pt=>x(pt.i)+','+y(pt.n)).join(' ')}"/>${pts.map(pt=>`<circle cx="${x(pt.i)}" cy="${y(pt.n)}" r="4" fill="${color}" stroke="#fff"><title>${dateText(pt.date)} · ${value(k,pt.n)}</title></circle>`).join('')}`;
+  }).join('');
+  return `<section class="mk-box mk-trend"><header><h2>แนวโน้มผลการตลาด</h2><select data-mk="metric" aria-label="ตัวชี้วัดกราฟ">${choices(selectable,state.metric)}</select></header>
+   <div class="mk-key"><span>● ช่วงที่เลือก</span><span>┄ ช่วงก่อน</span> · ${step===1?'ตามวันที่โพสต์':'ทุก '+step+' วัน'}</div>
+   ${sets.flat().some(p=>num(p.n))?`<svg viewBox="0 0 690 204" role="img" aria-label="${label[k]}ตามวันเผยแพร่">${axis}${ticks}${lines}</svg>`:'<p class="mk-empty">ยังไม่มีข้อมูลตัวชี้วัดนี้</p>'}</section>`;
+ }
+
+ function groupBy(rows,key){
+  return [...new Set(rows.map(r=>r[key]))].map(id=>({id,title:key==='bu'?BUS[id]?.short:id,...summary(rows.filter(r=>r[key]===id))}));
+ }
+ function bars(groups,k,title){
+  const max=Math.max(1,...groups.map(g=>g[k]||0));
+  return `<section class="mk-box mk-bars"><h2>${title}</h2>${groups.slice().sort((a,b)=>(b[k]??-1)-(a[k]??-1)).map(g=>`<div><span>${esc(g.title)}</span><i><b style="width:${100*(g[k]||0)/max}%"></b></i><strong>${value(k,g[k])}</strong></div>`).join('')||'<p class="mk-empty">ไม่มีผลในช่วงนี้</p>'}</section>`;
+ }
+ function donut(groups){
+  let angle=0;
+  const total=sum(groups.map(g=>g.spent));
+  const stops=groups.map(g=>{
+   const start=angle;angle+=100*(g.spent||0)/(total||1);
+   return `${colors[g.id]} ${start}% ${angle}%`;
+  });
+  return `<section class="mk-box"><h2>สัดส่วนงบโฆษณาที่ใช้จริง</h2>${total>0?`<div class="mk-share"><div class="mk-ring" style="background:conic-gradient(${stops.join(',')})"><b>งบรวม<strong>${fmt(total,true)}</strong></b></div><div>${groups.map(g=>`<div><i style="background:${colors[g.id]}"></i>${esc(g.title)}<b>${num(g.spent)?(100*g.spent/total).toFixed(1)+'%':'—'}</b></div>`).join('')}</div></div>`:'<p class="mk-empty">ยังไม่มีค่าโฆษณาที่ใช้จริงมากกว่า 0 บาท</p>'}</section>`;
+ }
+ function comparison(groups,key){
+  const cols=['posts','spent','views','clicks','replies','engagement','leads','cpr'];
+  const best=Math.min(...groups.map(g=>g.cpr??Infinity));
+  return `<div class="mk-scroll"><table><thead><tr><th>${key}</th>${cols.map(k=>`<th>${label[k]}</th>`).join('')}</tr></thead><tbody>${groups.map(g=>`<tr><td><b>${esc(g.title)}</b></td>${cols.map(k=>{
+   const max=Math.max(1,...groups.map(row=>row[k]||0));
+   const pct=['spent','replies'].includes(k)?100*(g[k]||0)/max:0;
+   return `<td><span class="${k==='cpr'&&g.cpr===best?'mk-best':''}" style="--bar:${pct}%">${value(k,g[k])}</span></td>`;
+  }).join('')}</tr>`).join('')}</tbody></table></div>`;
+ }
+ function groupPanels(rows){
+  const byBu=groupBy(rows,'bu').sort((a,b)=>a.id-b.id),channels=groupBy(rows,'channel');
+  const key=byBu.some(g=>num(g.replies))?'replies':'views';
+  const a=state.mode==='file'||state.mode==='organic'?bars(channels,'views','ยอดดูตามช่องทาง'):donut(byBu);
+  return `<div class="mk-pair">${bars(byBu,key,label[key]+' แยกตาม BU')}${a}</div>
+  <section class="mk-box"><header><h2>เปรียบเทียบผลราย BU</h2><span>ตามธุรกิจเจ้าของโพสต์</span></header>
+  ${comparison(byBu,'ธุรกิจ')}
+  <details><summary>เปรียบเทียบตามช่องทางและประเภทผลลัพธ์</summary>${comparison(channels,'ช่องทาง')}
+  ${state.mode==='all'?comparison(['organic','ads','file'].map((mode,i)=>({title:['Organic','Ads','Facebook นำเข้า'][i],...summary(project(rows.map(r=>r.group),mode))})),'แหล่งข้อมูล'):''}
+  <small>Facebook นำเข้าอาจรวม Ads แล้ว จึงไม่ควรบวกยอดระหว่างแหล่ง</small></details></section>`;
+ }
+ const columns=['views','clicks','replies','spent','cpr','orgViews','adViews','adReplies','engagement','viewers','reach','impressions','comments','shares','reactions','leads','seconds','average'];
+ function picture(r){
+  const file=r.t.files?.find(f=>f.type?.startsWith('image/')&&(f.thumbUrl||f.url));
+  return `<span class="mk-pic" style="--tint:${colors[r.bu]}"><b>${esc(r.channel?.slice(0,2))}</b>${file?image(file.thumbUrl||file.url,r.t.title):''}</span>`;
+ }
+ function ranking(rows){
+  const k=state.rank,top=rows.filter(r=>num(r[k])).sort((a,b)=>k==='cpr'?a[k]-b[k]:b[k]-a[k]).slice(0,10);
+  return `<section class="mk-box"><header><h2>Top 10 คอนเทนต์</h2><select aria-label="จัดอันดับตาม" data-mk="rank">${choices([...selectable,'cpr'],k)}</select></header>
+  <div class="mk-top">${top.map((r,i)=>`<button data-post="${rows.indexOf(r)}"><b>${i+1}</b>${picture(r)}<span>${esc(r.t.title)}<small>${esc(BUS[r.bu].short)} · ${esc(r.channel)}</small></span><strong>${value(k,r[k])}</strong></button>`).join('')||'<p>ยังไม่มีข้อมูลสำหรับจัดอันดับนี้</p>'}</div></section>`;
+ }
+ function details(rows,page,performance){
+  const per=20,max=Math.max(1,Math.ceil(rows.length/per));
+  page=Math.min(max-1,Math.max(0,page));
+  const cols=performance?['views','viewers','reactions','comments','shares','clicks','seconds','average']:columns;
+  return `<section class="mk-box"><header><h2>รายละเอียดรายโพสต์ · ${rows.length}</h2><button class="secondary" data-xlsx>↓ ส่งออกผล Excel</button></header>
+  <div class="mk-scroll"><table><thead><tr><th>โพสต์ / วันที่</th><th>BU / ช่องทาง</th><th>${performance?'ที่มา':'ผลลัพธ์'}</th>${cols.map(k=>`<th>${label[k]}</th>`).join('')}<th>เก็บยอด Facebook</th></tr></thead>
+  <tbody>${rows.slice(page*per,page*per+per).map((r,i)=>`<tr><td><button data-post="${i+page*per}">${esc(r.t.title)}</button><small>${dateText(r.date)}</small></td><td>${esc(BUS[r.bu].short)}<small>${esc(r.channel)}</small></td><td>${performance?r.t.facebookImport?.unplanned?'นอกแผน':'ตามแผน':esc(r.label)}</td>${cols.map(k=>`<td>${value(k,r[k])}</td>`).join('')}<td>${esc(r.asOf||'—')}</td></tr>`).join('')}</tbody></table></div>
+  ${max>1?`<div class="mk-pages"><button data-page="${page-1}" ${!page?'disabled':''}>‹ ก่อนหน้า</button> ${page+1} / ${max} <button data-page="${page+1}" ${page+1===max?'disabled':''}>ถัดไป ›</button></div>`:''}</section>`;
+ }
+ function exportRows(rows,performance){
+  if(typeof XLSX==='undefined')return toast('โหลดเครื่องมือ Excel ไม่สำเร็จ กรุณาโหลดหน้าใหม่');
+  const book=XLSX.utils.book_new();
+  function sheet(name,values){
+   const ws=XLSX.utils.aoa_to_sheet(values);
+   ws['!cols']=values[0].map((_,i)=>({wch:i===0?45:21}));
+   ws['!autofilter']={ref:ws['!ref']};XLSX.utils.book_append_sheet(book,ws,name);
+  }
+  const keys=['posts','spent','views','clicks','replies','engagement','cpr','ctr','cpc','leads'];
+  const groups=[{title:'รวม',...summary(rows)},...groupBy(rows,'bu')];
+  sheet('สรุป',[['ธุรกิจ',...keys.map(k=>label[k]+(k==='ctr'?' (%)':''))],...groups.map(g=>[g.title,...keys.map(k=>g[k]??null)])]);
+  sheet('ผลรายโพสต์',[['ชื่อโพสต์','วันที่โพสต์','ธุรกิจ','หน่วยย่อย','ช่องทาง','แหล่งข้อมูล','ที่มา','เก็บยอด Facebook','ID โพสต์','ลิงก์',...columns.map(k=>label[k])],
+   ...rows.map(r=>[r.t.title,r.date,BUS[r.bu].short,r.t.unit,r.channel,r.label,r.t.facebookImport?.unplanned?'นอกแผน':'ตามแผน',r.asOf,r.source?.facebook.postId,r.source?.facebook.url||r.t.postUrl,...columns.map(k=>r[k]??null)])]);
+  XLSX.writeFile(book,'KC_'+(performance?'Performance':'Overview')+'_'+rows.at(-1).date+'_'+rows[0].date+'.xlsx');
+ }
+ function history(r){
+  const f=r.source.facebook,d=document.createElement('dialog');
+  d.className='mk-history';
+  d.innerHTML=`<div class="dialog-head"><h2>ประวัติผล Facebook</h2><button class="icon-button" aria-label="ปิด">×</button></div>
+  <div class="mk-box"><h3>${esc(r.source.title)}</h3><p>${esc(f.page)} · ${esc(f.postId)} · ${esc(f.published)}</p>
+  ${FacebookResults.canonical(f.url)?`<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">เปิดโพสต์ ↗</a>`:''}
+  ${f.history.slice().reverse().map(h=>`<h4>ยอดสะสม ณ ${esc(h.asOf)}</h4><div class="mk-numbers">${Object.entries(h.metrics).filter(([k])=>Object.hasOwn(label,k)).map(([k,v])=>`<div>${label[k]}<b>${fmt(v)}</b>${h.reported&&!h.reported.includes(k)?'<small>คงค่าครั้งก่อน</small>':''}</div>`).join('')}</div>`).join('')}</div>`;
+  d.querySelector('button').onclick=()=>d.close();d.onclose=()=>d.remove();document.body.append(d);d.showModal();
+ }
+ function bind(root,rows,performance,pageChanged){
+  root.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>pageChanged(+b.dataset.page));
+  root.querySelectorAll('[data-post]').forEach(b=>b.onclick=()=>{
+   const r=rows[+b.dataset.post];
+   if(r.source&&(performance||r.t.facebookImport?.unplanned))history(r);else openEditor(r.t.id);
+  });
+  const excel=root.querySelector('[data-xlsx]');
+  if(excel)excel.onclick=()=>{try{exportRows(rows,performance);}catch{toast('ส่งออก Excel ไม่สำเร็จ กรุณาลองอีกครั้ง');}};
+  root.querySelectorAll('[data-import-fb]').forEach(b=>b.onclick=()=>$('#import-facebook').click());
+  root.querySelectorAll('img').forEach(img=>img.onerror=()=>img.hidden=true);
+ }
+
+ function render(data){
+  const groups=unify(data);
+  const all=project(groups),today=calendarToday().slice(0,7);
+  if(!state.month)state.month=all.some(r=>r.date.startsWith(today))?today:all[0]?.date.slice(0,7)||today;
+  const channels=[...new Set(data.map(t=>t.channel).concat(state.channel).filter(x=>x&&x!=='all'))];
+  const root=document.createElement('div');root.className='mk';
+  $('#view').replaceChildren(root);
+  let counts=null,leadError=false;
+  state.page=0;
+  function draw(){
+   const p=period(state.month,state.from,state.to);
+   const previousForm=root.querySelector('[data-custom]');
+   const restoreForm=previousForm&&!previousForm.hidden?[previousForm.elements.from.value,previousForm.elements.to.value]:null;
+   const allRows=project(groups,state.mode,state.channel,counts);
+   const rows=between(allRows,p.from,p.to),prev=between(allRows,p.prevStart,p.prevEnd);
+   const now=summary(rows),prior=summary(prev);
+   const scope=bu==='all'?'ทุก BU ของ KC':BUS[bu].short;
+   const range=state.from?dateText(p.from)+' – '+dateText(p.to):new Date(p.from+'T12:00:00').toLocaleDateString('th-TH',{month:'long',year:'numeric'});
+   const modeName={all:'ทั้งหมด',ads:'Ads',organic:'Organic',file:'Facebook นำเข้า'};
+   const opened=[...root.querySelectorAll('details')].map(d=>d.open);
+   root.innerHTML=`<div class="mk-tools">
+    <label>เดือน<input id="market-month" type="month" value="${state.month}" min="2000-01" max="2100-12"></label>
+    <label>ช่องทาง<select data-mk="channel">${options([['all','ทุกช่องทาง'],...channels.map(c=>[c,c])],state.channel)}</select></label>
+    <label>ประเภทผล<select data-mk="mode">${options(Object.entries(modeName),state.mode)}</select></label>
+    <button class="secondary" data-range>${state.from?'แก้ไขช่วงวันที่':'เลือกช่วงวันที่'}</button>
+    <button class="secondary" data-clear>ล้างตัวกรอง</button></div>
+    <form class="mk-tools" data-custom hidden><label>ตั้งแต่<input type="date" name="from" required value="${p.from}" min="2000-01-01" max="2100-12-31"></label><label>ถึง<input type="date" name="to" required value="${p.to}" min="2000-01-01" max="2100-12-31"></label><button class="primary">ใช้ช่วงนี้</button><button type="button" class="secondary" data-month>กลับไปรายเดือน</button></form>
+    <div class="mk-banner"><div><small>KC &nbsp; / &nbsp; MARKETING STUDIO</small><h2>${state.mode==='ads'?'ผลการยิงโฆษณา':'ผลการตลาด'} · ${esc(range)}</h2>
+    <div>${esc(scope)} · ${esc(unit==='all'?'ทุกหน่วยย่อย':unit)} · ${modeName[state.mode]}</div></div>
+    <div>เทียบกับ ${dateText(p.prevStart)} – ${dateText(p.prevEnd)}<br>ยอดสะสมของโพสต์ที่เผยแพร่ในแต่ละช่วง</div></div>
+    ${kpis(now,prior)}
+    ${rows.length?`<div class="mk-split">${trend(rows,prev,p)}${bars(groupBy(rows,'channel'),state.metric,label[state.metric]+' ตามช่องทาง')}</div>
+    ${groupPanels(rows)}${ranking(rows)}${details(rows,state.page,false)}`:
+    `<section class="mk-box mk-empty"><h2>ยังไม่มีผลลัพธ์ตามตัวกรองนี้</h2><p>กรอกผลในคอนเทนต์และงาน หรือนำเข้าไฟล์ที่ Performance</p>
+    <button class="primary" data-performance>เปิด Performance ↗</button></section>`}
+    <div class="mk-note">นับเฉพาะโพสต์ที่มีตัวเลข · 0 คือผลจริง · — คือไม่มีข้อมูลหรือคำนวณไม่ได้ · ใช้วันเผยแพร่จริงก่อนวันตามแผน
+    <br>ยอด Facebook ล่าสุดอาจรวม Ads จึงใช้แทนยอดกรอกเองในช่องที่ตรงกัน การมีส่วนร่วมรวมความรู้สึก คลิก คอมเมนต์ และแชร์เมื่อครบทั้ง 4 ช่อง
+    <br>CTR, CPC และต้นทุนต่อการตอบกลับใช้เฉพาะคู่ข้อมูล Ads ที่ครบ ยอดเข้าถึงรวมรายโพสต์อาจซ้ำคน Leads นับจากรายการที่เชื่อมกับโพสต์${leadError?' · โหลด Leads ไม่สำเร็จ':''}
+    <br>Excel แสดงตามตัวกรองนี้ ส่วนรายงานประจำเดือนเลือกประเภทและเดือนแยกได้ในหน้าส่งออก</div>`;
+   root.querySelectorAll('details').forEach((d,i)=>d.open=!!opened[i]);
+   root.querySelectorAll('[data-mk]').forEach(s=>s.onchange=()=>{
+    const k=s.dataset.mk;
+    state[k]=s.value;state.page=0;draw();root.querySelector('[data-mk="'+k+'"]').focus({preventScroll:true});
+   });
+   const custom=root.querySelector('[data-custom]'),month=root.querySelector('#market-month');
+   if(restoreForm){custom.hidden=false;custom.elements.from.value=restoreForm[0];custom.elements.to.value=restoreForm[1];}
+   month.onchange=()=>{
+    if(!month.value||!month.checkValidity())return;
+    custom.hidden=true;state.month=month.value;state.from=state.to='';state.page=0;draw();
+   };
+   root.querySelector('[data-range]').onclick=()=>custom.hidden=!custom.hidden;
+   root.querySelector('[data-month]').onclick=()=>{custom.hidden=true;state.from=state.to='';state.page=0;draw();};
+   custom.onsubmit=e=>{
+    e.preventDefault();const a=custom.elements.from.value,b=custom.elements.to.value;
+    if(a>b)return toast('เลือกวันสิ้นสุดหลังวันเริ่มต้น');
+    custom.hidden=true;state.from=a;state.to=b;state.page=0;draw();
+   };
+   root.querySelector('[data-clear]').onclick=()=>{
+    Object.assign(state,{from:'',to:'',month:'',mode:'all',channel:'all'});
+    query='';$('#search').value='';selectBu('all');
+   };
+   const open=root.querySelector('[data-performance]');if(open)open.onclick=()=>go('performance');
+   bind(root,rows,false,page=>{state.page=page;draw();});
+  }
+  draw();
+  if(typeof LeadUI!=='undefined'&&LeadUI.countsByPost&&all.length){
+   LeadUI.countsByPost().then(c=>{counts=c;},()=>{leadError=true;}).then(()=>{
+    if(root.isConnected)draw();
+   });
+  }
+ }
+ function performance(data){
+  const rows=project(unify(data.filter(t=>t.facebook?.history?.length)),'file');
+  const months=[...new Set(rows.map(r=>r.date.slice(0,7)))];
+  $('#view').innerHTML=`<div class="mk"><div class="mk-banner"><div><small>FACEBOOK PERFORMANCE</small><h2>ผลลัพธ์จากไฟล์นำเข้า</h2>
+   <div>CSV / Excel (.xlsx) · รายงานเนื้อหา Facebook ภาษาไทยแบบยอดสะสม · ไม่เกิน 5 MB</div></div>
+   <button class="secondary" data-import-fb>↑ นำเข้าไฟล์</button></div>
+   <div class="mk-tools"><label>เดือนเผยแพร่<select id="performance-month">${options([['','ทุกเดือน'],...months.map(m=>[m,new Date(m+'-01T12:00:00').toLocaleDateString('th-TH',{month:'long',year:'numeric'})])],'')}</select></label>
+   <label>ที่มา<select id="performance-source"><option value="all">ทุกโพสต์</option><option value="plan">ตามแผน</option><option value="other">นอกแผน</option></select></label>
+   <span>เปิดชื่อโพสต์เพื่อดูประวัติการนำเข้า</span></div><div class="mk" data-results></div></div>`;
+  const month=$('#performance-month'),kind=$('#performance-source'),root=$('[data-results]');
+  const update=(page=0)=>{
+   const selected=rows.filter(r=>r.date.startsWith(month.value)&&(kind.value==='all'||!!r.t.facebookImport?.unplanned===(kind.value==='other')));
+   const m=summary(selected),other=selected.filter(r=>r.t.facebookImport?.unplanned).length;
+   const stats=[['ตามแผน',selected.length-other],['นอกแผน',other],['ยอดดู',m.views],['การมีส่วนร่วม',m.engagement],['คลิก',m.clicks]];
+   root.innerHTML=`<div class="mk-kpis">${stats.map(([k,n])=>`<article><span>${k}</span><strong>${fmt(n)}</strong></article>`).join('')}</div>
+    ${selected.length?details(selected,page,true):'<section class="mk-box mk-empty">ยังไม่มีผลจากไฟล์ตามตัวกรองนี้</section>'}
+    <p class="mk-note">รายงานเฉพาะข้อมูลนำเข้า ใช้ยอดสะสมล่าสุดต่อโพสต์ · ไฟล์ใหม่ที่เว้นช่องว่างจะคงยอดเดิม · โพสต์นอกแผนไม่เพิ่มในตารางงาน</p>`;
+   bind(root,selected,true,update);
+  };
+  month.onchange=kind.onchange=()=>update();
+  $('[data-import-fb]').onclick=()=>$('#import-facebook').click();
+  update();
+ }
+ return {unify,project,summary,period,between,render,performance,exportRows};
+})();

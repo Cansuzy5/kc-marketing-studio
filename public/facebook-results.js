@@ -57,7 +57,7 @@ const FacebookResults=(()=>{
  function parse(source){
   const [header,...rows]=csv(source);
   const required=['ID โพสต์','ID เพจ','ชื่อเพจ','เวลาที่เผยแพร่','ลิงก์ถาวร','วันที่','เป็นโพสต์ที่แชร์หรือไม่',...keys.slice(0,6).map(k=>labels[k])];
-  if(!header||required.some(h=>header.filter(v=>v===h).length!==1))throw Error('เลือกไฟล์ CSV เนื้อหา Facebook ภาษาไทย แบบยอดสะสมตลอดอายุโพสต์ (UTF-8)');
+  if(!header||required.some(h=>header.filter(v=>v===h).length!==1))throw Error('เลือกไฟล์เนื้อหา Facebook ภาษาไทย แบบยอดสะสมตลอดอายุโพสต์ (UTF-8)');
   if(!rows.length)throw Error('ไม่พบโพสต์ในไฟล์');
   const ids=new Set(),urls=new Set();
   return rows.map((cells,i)=>{
@@ -339,6 +339,23 @@ const FacebookResults=(()=>{
   const container=document.querySelector('#view');
   if(view==='ads')container.prepend(box);else container.append(box);
  }
+ function parseExcel(bytes){
+  const book=XLSX.read(bytes,{type:'array',sheets:0,sheetRows:10002,cellFormula:false});
+  const sheet=book.Sheets[book.SheetNames[0]];
+  if(!sheet||!sheet['!ref'])throw Error('ไม่มีข้อมูลในชีตแรก');
+  const range=XLSX.utils.decode_range(sheet['!fullref']||sheet['!ref']);
+  if(range.e.r>10000||range.e.c>200)throw Error('แบ่งไฟล์ให้เหลือไม่เกิน 10,000 โพสต์และ 201 คอลัมน์');
+  const data=XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:'',blankrows:false});
+  const header=data[0]||[],ids=['ID โพสต์','ID เพจ'].map(k=>header.indexOf(k)),time=header.indexOf('เวลาที่เผยแพร่');
+  for(const row of data.slice(1)){
+   if(ids.some(i=>typeof row[i]==='number'&&(!Number.isSafeInteger(row[i])||row[i]>=1e15)))throw Error('ID ใน Excel อาจถูกปัดเศษ ใช้ CSV ต้นฉบับหรือเก็บ ID เป็นข้อความ');
+   if(typeof row[time]==='number'){
+    const d=XLSX.SSF.parse_date_code(row[time],{date1904:!!book.Workbook?.WBProps?.date1904});
+    if(d)row[time]=[d.y,String(d.m).padStart(2,'0'),String(d.d).padStart(2,'0')].join('-');
+   }
+  }
+  return parse(data.map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\n'));
+ }
  function setup(){
   const anchor=document.getElementById('import-plan');
   if(!anchor)return;
@@ -347,9 +364,9 @@ const FacebookResults=(()=>{
   anchor.after(button);
   const d=document.createElement('dialog');
   d.id='fb-import';d.setAttribute('aria-labelledby','fb-heading');
-  d.innerHTML=`<div class="dialog-head"><div><div class="eyebrow">FACEBOOK • CSV</div><h2 id="fb-heading">นำเข้าผล Facebook</h2></div><button class="icon-button" aria-label="ปิด" data-close>×</button></div>
+  d.innerHTML=`<div class="dialog-head"><div><div class="eyebrow">FACEBOOK • CSV / EXCEL</div><h2 id="fb-heading">นำเข้าผล Facebook</h2></div><button class="icon-button" aria-label="ปิด" data-close>×</button></div>
    <div class="fb-tools">
-    <label>ไฟล์เนื้อหา Facebook ภาษาไทย · ไม่เกิน 5 MB<input type="file" accept=".csv,text/csv"></label>
+    <label>ไฟล์เนื้อหา Facebook ภาษาไทย · CSV หรือ XLSX ชีตแรก · ไม่เกิน 5 MB<input type="file" accept=".csv,.xlsx,text/csv"></label>
     <label>วันที่เก็บยอดในไฟล์<input type="date" required></label>
     <label>วิธีนำเข้า<select data-import-mode>
      <option value="mixed">อัปเดตและสร้างใหม่ในไฟล์เดียว</option>
@@ -398,7 +415,7 @@ const FacebookResults=(()=>{
    const count=k=>plans.filter(p=>inMode(p)&&group(p)===k).length;
    q('[data-summary]').textContent=plans.length?`${plans.filter(inMode).length} / ${plans.length} โพสต์  ·  อัปเดต ${updates.length}  ·  สร้างใหม่ ${creating.length}  ·  รอตรวจ ${count('review')}  ·  ข้าม/เสร็จ ${count('skip')}`:'';
    const bulk=q('[data-bulk]'),n=plans.filter(eligible).length;
-   bulk.hidden=!n||filter.value!=='all';bulk.textContent='＋ เลือกสร้างงานที่ไม่พบคู่ '+n+' โพสต์';
+   bulk.hidden=!n||filter.value!=='all';bulk.textContent='＋ เลือกเก็บผลนอกแผน '+n+' โพสต์';
    save.disabled=busy||!selected.length||conflict||!!error||!day.value||!day.validity.valid||updates.some(p=>evaluate(p,day.value).stop);
    save.textContent='ยืนยันบันทึก '+selected.length+' โพสต์'+(selected.length?' · '+day.value:'');
    if(conflict)note.textContent='เลือกงานเดิมซ้ำ กรุณาเลือกเพียงหนึ่งโพสต์ต่องาน';
@@ -411,7 +428,7 @@ const FacebookResults=(()=>{
   function creationPanel(p){
    const group=pages.get(p.r.pageId);
    return `<div class="fb-create-fields">
-    <strong>สร้างงานนอกแผน · เผยแพร่แล้ว</strong>
+    <strong>เก็บผลนอกแผน · ไม่เพิ่มในปฏิทิน</strong>
     <small>${esc(BUS[group.bu].short)} · ${esc(p.r.date)} · บันทึกแคปชัน ลิงก์ และยอดสะสม</small>
     ${p.id||p.suggestions.length||p.possiblePlan?'<p>มีงานใกล้เคียง กรุณาตรวจว่าคนละโพสต์ก่อนสร้าง</p>':''}
     <label>ชื่องาน<input data-new-title type="text" maxlength="140" value="${esc(p.newTitle)}"></label>
@@ -457,7 +474,7 @@ const FacebookResults=(()=>{
     ${t?candidate(t,'','',p.exact?r.date:''):suggestions.map(({t,why})=>candidate(t,why,`<button type="button" class="secondary" data-pick="${esc(t.id)}">จับคู่กับงานนี้</button>`,p.exact?r.date:'')).join('')}
     ${selectable?`<details class="fb-search" ${!t&&!suggestions.length?'open':''}><summary>${t?'เปลี่ยนคู่ / ยกเลิก':'ค้นหางานเอง'} · ${choices.length} งาน${p.exact?'':p.expanded?' ในช่วงไฟล์':' วันเดียวกัน'}</summary>${choices.length>1?'<input type="search" placeholder="ชื่อ รหัส วันที่ หรือลิงก์" aria-label="ค้นหางาน">':''}<select aria-label="จับคู่กับงาน">${options(p)}</select></details>`:''}
     ${canExpand?`<button type="button" class="secondary fb-widen" data-widen>${p.expanded?'ดูเฉพาะวันเดียวกัน':'ดูทั้งช่วงในไฟล์ · '+p.choices.length+' งาน'}</button>`:''}
-    ${mode.value!=='update'&&canCreate(p)?'<button type="button" class="secondary fb-new" data-create>＋ สร้างโพสต์นอกแผนพร้อมยอด</button>':''}`}
+    ${mode.value!=='update'&&canCreate(p)?'<button type="button" class="secondary fb-new" data-create>＋ เก็บผลนอกแผน</button>':''}`}
     </div></div>
     ${grid(r.metrics,latest(t)?.metrics)}
     <label class="fb-check"><input type="checkbox" ${p.checked?'checked':''} ${stop||p.done?'disabled':''}>${esc(p.done?'บันทึกแล้ว':p.creating?'สร้างโพสต์นี้พร้อมยอด Facebook':stop||(caution?caution+' · ตรวจแล้ว ยืนยันคู่นี้':p.inferred?'ระบบจับคู่ให้แล้ว · ตรวจสอบก่อนยืนยัน':'อัปเดตโพสต์นี้'))}</label>`;
@@ -523,7 +540,7 @@ const FacebookResults=(()=>{
     line.className='fb-page';
     line.innerHTML=`<div><strong>${esc(group.name)}</strong><br>วันโพสต์ในไฟล์ · ${displayDate(group.from)}${group.to===group.from?'':' – '+displayDate(group.to)}</div>
      <label>จับคู่ใน BU เจ้าของงาน<select data-scope><option value="">เลือก BU ของเพจนี้</option>${BUS.map((b,i)=>allowed.has(i)?`<option value="${i}">${esc(b.name)}</option>`:'').join('')}</select></label>
-     <label>หน่วยงานเริ่มต้นของงานใหม่<select data-default-unit></select></label>
+     <label>หน่วยงานสำหรับผลนอกแผน<select data-default-unit></select></label>
      <label class="fb-planned"><input type="checkbox" data-planned> รวมงานที่ยังไม่มีวันโพสต์จริง<br><small>ใช้วันตามแผนในช่วงนี้</small></label>`;
     const select=line.querySelector('select'),planned=line.querySelector('input');
     const defaultUnit=line.querySelector('[data-default-unit]');
@@ -531,7 +548,7 @@ const FacebookResults=(()=>{
      const b=BUS[group.bu];
      group.units=!b?[]:typeof KC!=='undefined'&&!KC.demo?KC.units().filter(u=>u.bu_id===group.bu).map(u=>u.name):(b.units.length?b.units:['ระดับ BU']);
      group.defaultUnit=group.units.length===1?group.units[0]:'';
-     defaultUnit.innerHTML=unitOptions(group,group.defaultUnit,'เลือกเมื่อสร้างงานใหม่');
+     defaultUnit.innerHTML=unitOptions(group,group.defaultUnit,'เลือกเมื่อเก็บผลนอกแผน');
     }
     defaultUnit.onchange=()=>{group.defaultUnit=defaultUnit.value;note.textContent='';draw();};
     select.value=group.bu??'';syncUnits();
@@ -570,7 +587,7 @@ const FacebookResults=(()=>{
    if(saving||readingFiles||busy)return;
    mode.value='mixed';file.value='';rows=[];plans=[];day.max=day.value=calendarToday();
    scope.replaceChildren();
-   note.textContent='เลือกไฟล์ CSV เพื่อดูผลจับคู่ก่อนบันทึก';
+   note.textContent='เลือก CSV หรือ XLSX เพื่อดูผลจับคู่ก่อนบันทึก';
    draw();d.showModal();
   };
   d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
@@ -607,9 +624,10 @@ const FacebookResults=(()=>{
    if(!f)return;
    lock(true);
    try{
-    if(!/\.csv$/i.test(f.name)||f.size>5*1024*1024)throw Error('เลือกไฟล์ .csv ไม่เกิน 5 MB');
+    if(!/\.(csv|xlsx)$/i.test(f.name)||f.size>5*1024*1024)throw Error('เลือกไฟล์ .csv หรือ .xlsx ไม่เกิน 5 MB');
     note.textContent='กำลังตรวจไฟล์…';
-    const parsed=parse(new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer()));
+    const bytes=await f.arrayBuffer();
+    const parsed=/\.xlsx$/i.test(f.name)?parseExcel(bytes):parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
     if(run!==token||!d.open)return;
     rows=parsed;buildScopes();
     note.textContent=[...pages.values()].some(g=>g.bu===null)?'กรุณาเลือก BU ให้เพจที่ยังจับคู่ไม่ได้':'ตรวจวันที่เก็บยอดและงานที่เลือกไว้ก่อนยืนยัน';
@@ -663,10 +681,10 @@ const FacebookResults=(()=>{
      if(success)render();
      if(success&&!problem){filter.value='all';page=0;}
      draw();
-     note.textContent=`อัปเดต ${success-created} · สร้างใหม่ ${created} · สำเร็จ ${success} จาก ${selected.length} โพสต์${problem?' · หยุดที่ '+selected[success]?.r.postId+' · '+problem+' · โหลดข้อมูลล่าสุดก่อนนำเข้าอีกครั้ง':' · ดูผลในงบและโฆษณา'}`;
+     note.textContent=`อัปเดต ${success-created} · สร้างใหม่ ${created} · สำเร็จ ${success} จาก ${selected.length} โพสต์${problem?' · หยุดที่ '+selected[success]?.r.postId+' · '+problem+' · โหลดข้อมูลล่าสุดก่อนนำเข้าอีกครั้ง':' · ดูผลที่ Performance'}`;
     }
    }
   };
  }
- return {parse,canonical,createTask,creationError,defaultTitle,samePost,canCreate,pageScopes,visibleChoices,match,evaluate,update,latest,posts,totals,setup,editor,panel};
+ return {parse,parseExcel,canonical,createTask,creationError,defaultTitle,samePost,canCreate,pageScopes,visibleChoices,match,evaluate,update,latest,posts,totals,setup,editor,panel};
 })();

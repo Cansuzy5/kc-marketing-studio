@@ -11,10 +11,12 @@ const MonthlyReport=(()=>{
  const previousMonth=m=>{const [y,mo]=m.split('-').map(Number);const d=new Date(Date.UTC(y,mo-2,1));return d.toISOString().slice(0,7);};
  const trend=(now,prior)=>number(now)&&number(prior)&&prior>0?`${now>=prior?'+':''}${((now-prior)/prior*100).toFixed(1)}% จากเดือนก่อน`:'ยังไม่มีฐานเปรียบเทียบ';
  const safe=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const measured=m=>['views','viewers','clicks','comments','shares','reactions','replies','spent','reach','impressions'].some(k=>number(m?.[k]));
+ const hasResults=t=>measured(t.organic)||(t.ads?.enabled&&measured(t.ads));
  function dataFor(month,bu,unit){
   const scoped=tasks.filter(t=>!t.deleted_at&&(bu==='all'||contentBus(t).includes(Number(bu)))&&(unit==='all'||(bu==='all'?t.unit===unit:matchesBranch(t,Number(bu),unit))));
-  const posts=scoped.filter(t=>date(t).startsWith(month)&&t.status===3);
-  const missing=scoped.filter(t=>t.status===3&&!t.publishedDate&&t.date?.startsWith(month)).length;
+  const posts=scoped.filter(t=>date(t).startsWith(month)&&t.status===3&&hasResults(t));
+  const missing=posts.filter(t=>t.status===3&&!t.publishedDate&&t.date?.startsWith(month)).length;
   const organic=k=>sum(posts,t=>t.organic?.[k]);
   const paid=posts.filter(t=>t.ads?.enabled);
   const ads=k=>sum(paid,t=>t.ads?.[k]);
@@ -27,9 +29,9 @@ const MonthlyReport=(()=>{
  function adsFor(list,k){return sum(list.filter(t=>t.ads?.enabled),t=>t.ads?.[k]);}
  function slideData(month,bu,unit){
   const scoped=tasks.filter(t=>!t.deleted_at&&(bu==='all'||contentBus(t).includes(Number(bu)))&&(unit==='all'||(bu==='all'?t.unit===unit:matchesBranch(t,Number(bu),unit))));
-  const organic=scoped.filter(t=>t.status===3&&date(t).startsWith(month));
+  const organic=scoped.filter(t=>t.status===3&&date(t).startsWith(month)&&hasResults(t));
   const end=month+'-31',today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'});
-  const ads=scoped.filter(t=>{if(!t.ads?.enabled||t.ads.phase==='วางแผน')return false;const start=t.ads.startDate||date(t);const stop=t.ads.endDate||(t.ads.phase==='กำลังยิง'?today:t.ads.updated||start);return start&&start<=end&&stop>=month+'-01';});
+  const ads=scoped.filter(t=>{if(!t.ads?.enabled||!measured(t.ads)||t.ads.phase==='วางแผน')return false;const start=t.ads.startDate||date(t);const stop=t.ads.endDate||(t.ads.phase==='กำลังยิง'?today:t.ads.updated||start);return start&&start<=end&&stop>=month+'-01';});
   const metric=(rows,source,key)=>sum(rows,t=>t[source]?.[key]);
   const spend=metric(ads,'ads','spent'),replies=metric(ads,'ads','replies');
   const matched=ads.filter(t=>number(t.ads?.spent)&&number(t.ads?.replies));
@@ -171,7 +173,11 @@ const MonthlyReport=(()=>{
   const anchor=document.querySelector('#export-plan');if(!anchor)return;const button=document.createElement('button');button.id='monthly-report';button.className='secondary';button.textContent='▤ รายงานประจำเดือน';anchor.after(button);
   dialog=document.createElement('dialog');dialog.id='monthly-report-dialog';dialog.innerHTML=`<div class="dialog-head"><div><div class="eyebrow">MONTHLY PERFORMANCE</div><h2>ส่งออกรายงานการตลาด</h2></div><button class="icon-button" type="button" data-close aria-label="ปิด">×</button></div><div class="monthly-switches"><label>ขนาดงาน <select data-layout><option value="slide">สไลด์ 16:9 · สำหรับ Canva</option><option value="paper">รายงานกระดาษ · แนวตั้ง</option></select></label><label>เนื้อหา <select data-type><option value="ads">เน้นผลงาน Ads</option><option value="all">Ads + Organic</option><option value="facebook">Facebook · ยอดสะสมตามเดือนเผยแพร่</option></select></label></div><div class="monthly-controls"><label>เดือน <input type="month" data-month></label><label>BU <select data-bu></select></label><label>หน่วยย่อย <select data-unit></select></label><button class="secondary" type="button" data-refresh>↻ โหลดข้อมูลล่าสุด</button></div><p class="form-hint" data-message role="status"></p><div class="monthly-preview"><canvas width="1920" height="1080" aria-label="พรีวิวรายงานตามรูปแบบที่เลือก"></canvas></div><div class="monthly-pages" data-pages><span>เลือกสไลด์ที่จะพรีวิวและดาวน์โหลดเป็นภาพ</span><button class="secondary" type="button" data-page="1">1 · ภาพรวม Ads</button><button class="secondary" type="button" data-page="2">2 · แยก BU</button><button class="secondary" type="button" data-page="3">3 · รายละเอียดโพสต์</button></div><div class="monthly-actions"><button class="primary" type="button" data-format="png">↓ PNG หน้านี้</button><button class="primary" type="button" data-format="jpg">↓ JPG หน้านี้</button><button class="primary" type="button" data-format="pdf">↓ PDF ครบชุด</button></div>`;
   document.body.append(dialog);canvas=dialog.querySelector('canvas');monthInput=dialog.querySelector('[data-month]');buInput=dialog.querySelector('[data-bu]');unitInput=dialog.querySelector('[data-unit]');layoutInput=dialog.querySelector('[data-layout]');typeInput=dialog.querySelector('[data-type]');message=dialog.querySelector('[data-message]');dialog.querySelector('[data-close]').onclick=()=>dialog.close();
-  button.onclick=()=>{monthInput.value=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'}).slice(0,7);layoutInput.value='slide';typeInput.value='ads';page=1;const allowed=KC.demo?BUS.map((_,i)=>i):[...new Set(KC.units().map(u=>u.bu_id))];buInput.innerHTML='<option value="all">ทุก BU ของ KC</option>'+allowed.map(i=>`<option value="${i}">${safe(BUS[i].name)}</option>`).join('');options();dialog.showModal();render();refresh();};
+  button.onclick=()=>{const dashboard=document.querySelector('#market-month');monthInput.value=dashboard?.value||document.querySelector('#performance-month')?.value||new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'}).slice(0,7);layoutInput.value='slide';const selected=document.querySelector('[data-mk="mode"]')?.value;typeInput.value=document.body.classList.contains('performance-active')||selected==='file'?'facebook':selected==='organic'?'all':'ads';page=1;const allowed=KC.demo?BUS.map((_,i)=>i):[...new Set(KC.units().map(u=>u.bu_id))];buInput.innerHTML='<option value="all">ทุก BU ของ KC</option>'+allowed.map(i=>`<option value="${i}">${safe(BUS[i].name)}</option>`).join('');if(dashboard||document.body.classList.contains('performance-active')){
+    const choice=document.querySelector('#bu-filter').value;
+    if(choice==='all'||allowed.includes(Number(choice)))buInput.value=choice;
+   }
+   options(document.querySelector('#unit-filter')?.value);dialog.showModal();render();refresh();};
   buInput.onchange=()=>{options();render();};for(const input of [monthInput,unitInput,typeInput])input.onchange=render;layoutInput.onchange=()=>{page=1;render();};dialog.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{page=Number(b.dataset.page);render();});dialog.querySelector('[data-refresh]').onclick=refresh;
   dialog.querySelectorAll('[data-format]').forEach(b=>b.onclick=async()=>{if(!ready)return;b.disabled=true;try{const kind=b.dataset.format;if(kind==='pdf')await pdf();else download(await asBlob(kind==='jpg'?'image/jpeg':'image/png',0.94),filename(kind));}catch(e){message.textContent=e.message;}finally{b.disabled=false;}});
  }

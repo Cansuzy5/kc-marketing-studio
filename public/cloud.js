@@ -114,7 +114,7 @@ const KC = (() => {
   const allowed=new Set(units.map(u=>String(u.bu_id)));
   document.querySelectorAll('[data-bu]').forEach(b=>b.hidden=!allowed.has(b.dataset.bu));
   [...q('#bu-filter').options].forEach(o=>o.hidden=o.value!=='all'&&!allowed.has(o.value));
-  const hash=location.hash.slice(1);if(['overview','content','calendar','library','ads','results','leads'].includes(hash))view=hash;
+  const hash=location.hash.slice(1);if(['overview','content','calendar','library','ads','results','leads','performance'].includes(hash))view=hash;
   fillUnitFilter();render();
  }
  async function makeThumbnail(blob){
@@ -182,7 +182,19 @@ const KC = (() => {
   for(const f of row.payload.files||[]){if(!f.path)continue;const result=await client.storage.from('kc-files').createSignedUrl(f.path,3600);const thumb=f.thumbPath?await client.storage.from('kc-files').createSignedUrl(f.thumbPath,3600):null;t.files.push({...f,url:result.data?.signedUrl||'',expiresAt:result.data?.signedUrl?Date.now()+3600000:0,thumbUrl:thumb?.data?.signedUrl||'',thumbExpiresAt:thumb?.data?.signedUrl?Date.now()+3600000:0});}
   return adDefaults(t);
  }
- async function load(){rows=check(await client.from('content_items').select('*').order('updated_at',{ascending:false}));tasks=await Promise.all(rows.filter(r=>!r.deleted_at).map(hydrate));}
+ async function load(){
+  const owner=member?.user_id,all=new Map();
+  for(let offset=0;;offset+=500){
+   const request=client.from('content_items').select('*').order('updated_at',{ascending:false});
+   const paged=typeof request.range==='function';
+   const part=check(await (paged?request.order('id').range(offset,offset+499):request));
+   for(const row of part)all.set(row.id,row);
+   if(!paged||part.length<500)break;
+  }
+  const next=[...all.values()],active=await Promise.all(next.filter(r=>!r.deleted_at).map(hydrate));
+  if(member?.user_id!==owner)throw Error('บัญชีเปลี่ยน กรุณาโหลดข้อมูลอีกครั้ง');
+  rows=next;tasks=active;
+ }
  async function save(next){
   if(!member?.active)throw Error('กรุณาเข้าสู่ระบบด้วยบัญชีที่ได้รับสิทธิ์');
   const changed=next.filter(t=>tasks.find(old=>old.id===t.id)!==t);

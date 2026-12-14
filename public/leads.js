@@ -54,7 +54,7 @@ async function renderPage(content){
  q('#lead-create').onclick=()=>edit(null,isResults?t:null);
  document.querySelectorAll('[data-lead-filter]').forEach(b=>b.onclick=()=>{filter=b.dataset.leadFilter;render();});
  document.querySelectorAll('[data-lead-id]').forEach(b=>b.onclick=()=>detail(b.dataset.leadId));
- }catch(e){if(token===serial)q('#view').innerHTML=`<section class="panel" role="alert">โหลดลูกค้าไม่สำเร็จ: ${safe(e.message)} <button id="lead-retry" class="secondary">ลองใหม่</button></section>`;if(q('#lead-retry'))q('#lead-retry').onclick=()=>render();}
+ }catch(e){if(token===serial&&['results','leads'].includes(view))q('#view').innerHTML=`<section class="panel" role="alert">โหลดลูกค้าไม่สำเร็จ: ${safe(e.message)} <button id="lead-retry" class="secondary">ลองใหม่</button></section>`;if(q('#lead-retry'))q('#lead-retry').onclick=()=>render();}
 }
 function dialog(title,body){let d=q('#lead-dialog');if(!d){d=document.createElement('dialog');d.id='lead-dialog';document.body.append(d);}d.innerHTML=`<div class="dialog-head"><h2>${safe(title)}</h2><button class="icon-button" id="lead-close" aria-label="ปิด">×</button></div><div class="lead-dialog-body">${body}</div>`;q('#lead-close').onclick=()=>d.close();if(!d.open)d.showModal();return d;}
 function lock(form,on){form.querySelectorAll('button,input,textarea,select').forEach(el=>el.disabled=on);q('#lead-close').disabled=on;q('#lead-dialog').oncancel=e=>{if(on)e.preventDefault();};}
@@ -91,5 +91,19 @@ async function detail(id){
  };}
  }catch(e){q('.lead-dialog-body').textContent=e.message;}
 }
-return {render:renderPage,pick,reset,stats};
+async function countsByPost(){
+ const counts=new Map();
+ if(KC.demo)await load();
+ const rows=KC.demo?records:await (async()=>{
+  const list=[];
+  for(let i=0;;i+=500){
+   const part=check(await KC.api().from('leads').select('id,content_id').is('deleted_at',null).order('id').range(i,i+499));
+   list.push(...part);
+   if(part.length<500)return list;
+  }
+ })();
+ for(const r of rows)if(r.content_id&&!r.deleted_at)counts.set(r.content_id,(counts.get(r.content_id)||0)+1);
+ return counts;
+}
+return {render:renderPage,pick,reset,stats,countsByPost};
 })();

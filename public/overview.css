@@ -1,0 +1,92 @@
+/* Marketing reports share navigation and scope with the planner. */
+.sidebar{overflow-y:auto}
+.report-active main,.performance-active main{max-width:1680px;padding-top:22px}
+.report-active .topbar,.performance-active .topbar{height:54px}
+.report-active .toolbar,.performance-active .toolbar{margin:14px 0 12px}
+:is(.report-active,.performance-active) .page-head :is(#import-plan,#export-plan,#add-task,#import-facebook,.eyebrow,#page-desc){display:none}
+:is(.report-active,.performance-active) .page-head h1{font-size:clamp(24px,2.3vw,35px)}
+:is(.report-active,.performance-active) #monthly-report{background:#154f45;color:white}
+body:not(.performance-active) #import-facebook{display:none}
+.page-head{flex-wrap:wrap}
+#week-back{margin:8px 0 20px}
+.mk,.mk-pair,.mk-split,.mk-kpis,.mk-numbers{display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.mk{color:#173e38;font-variant-numeric:tabular-nums}
+.mk *{min-width:0}
+.mk [hidden]{display:none!important}
+.mk :is(h2,h3),.mk-history h3{margin:0;font-size:18px;letter-spacing:-.25px;line-height:1.45;color:inherit}
+.mk-tools,.mk-box header,.mk-banner,.mk-key,.mk-pages{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mk-tools label{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.mk select,.mk input,.mk-pages button,.mk-tools .secondary{border:1px solid #d7e5df;background:white;color:#214b43;padding:8px 12px;border-radius:8px;font-weight:500;font-size:13px;max-width:100%}
+.mk-tools,.mk-key,.mk-box header span,.mk-note,.mk-box small{color:#577269;font-size:12px}
+.mk-banner{justify-content:space-between;position:relative;overflow:hidden;background:linear-gradient(110deg,#103f38,#155d50);color:#fff;border-radius:16px;padding:21px 26px}
+.mk-banner:after{content:"";position:absolute;width:440px;height:440px;right:-90px;top:-110px;pointer-events:none;border-radius:50%;background:repeating-radial-gradient(ellipse at 62% 65%,transparent 0 11px,#bbeeda24 12px 13px)}
+.mk-banner>*{z-index:1}
+.mk-banner small{letter-spacing:2px;font-weight:600;font-size:10px;color:#bce4cf}
+.mk-banner h2{font-size:clamp(19px,1.7vw,28px);margin:4px 0}
+.mk-banner>div{font-size:13px;color:#eefbf5}
+.mk-banner>div:last-child{text-align:right;line-height:1.85}
+.mk-kpis{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.mk-kpis article,.mk-box,.mk-more{position:relative;background:white;border:1px solid #e0e9e4;border-radius:14px;box-shadow:0 3px 9px #153e3905;padding:19px 21px}
+.mk-kpis article{padding:17px 10px 15px 21px;display:flex;flex-direction:column;justify-content:flex-end}
+.mk-kpis article:before{content:'';position:absolute;left:0;top:18px;bottom:18px;background:#ed8c73;width:5px;border-radius:0 4px 4px 0}
+.mk-kpis article:nth-child(even):before{background:#56b998}
+.mk-kpis article>span{font-size:13px;line-height:1.35;font-weight:600}
+.mk-kpis strong{font-size:clamp(21px,1.85vw,34px);line-height:1.3;margin:5px 0;letter-spacing:-.6px;overflow-wrap:anywhere}
+.mk-kpis small,.mk-more small{color:#637a72;font-size:11px}
+.mk small.gain{color:#087555}.mk small.loss{color:#b6472c}
+.mk-more{padding:11px 18px;margin-top:-5px}
+.mk summary{font-size:13px;font-weight:600;cursor:pointer}
+.mk-more>div,.mk-numbers{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));margin-top:14px}
+.mk-more>div>div,.mk-numbers>div{padding:12px;background:#f2f7f4;border-radius:9px;font-size:13px}
+.mk-more b,.mk-numbers b{display:block;font-size:18px}
+.mk-pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mk-split{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
+.mk-box header{justify-content:space-between;gap:9px}
+.mk-box details{margin-top:18px}
+.mk-key{margin:8px 0 5px}.mk-key span:first-child{color:#10765c}.mk-key span+span{color:#b95233}
+.mk-trend svg{display:block;width:100%;max-height:268px;font-size:13px;fill:#53736b}
+.mk-bars>div{display:grid;grid-template-columns:minmax(80px,1fr) minmax(0,2fr) auto;gap:12px;align-items:center;margin:19px 0;font-size:14px}
+.mk-bars i,.mk-bars b{border-radius:5px;display:block;height:13px;background:#f2f5f3}
+.mk-bars b{background:#ed8c73}.mk-split .mk-bars b{background:#2c9979}
+.mk-share{display:flex;align-items:center;justify-content:space-evenly;gap:18px;margin:16px auto 0;flex-wrap:wrap}
+.mk-ring{border-radius:50%;width:clamp(146px,12vw,205px);aspect-ratio:1;display:grid;place-items:center}
+.mk-ring b{border-radius:50%;background:white;width:68%;height:68%;display:flex;justify-content:center;flex-direction:column;text-align:center;font-size:12px}
+.mk-ring strong{font-size:15px;overflow-wrap:anywhere}
+.mk-share>div+div{min-width:148px}
+.mk-share>div+div div{display:flex;align-items:center;gap:8px;margin:9px 0;font-size:13px}
+.mk-share i{width:11px;height:11px;border-radius:3px}.mk-share div+div b{margin-left:auto}
+.mk-scroll{max-width:100%;overflow:auto;margin-top:14px;border:1px solid #e4ece7;border-radius:10px}
+.mk table{border-collapse:separate;border-spacing:0;text-align:right;width:100%;font-size:13px;white-space:nowrap}
+.mk th,.mk td{background:#fff;padding:11px 13px;text-align:right;border:none;border-bottom:1px solid #e6ece9}
+.mk th{background:#184f46;color:#fff;font-weight:500}
+.mk tr:last-child td{border-bottom:0}
+.mk tr:nth-child(even) td{background:#fafbf9}
+.mk :is(td,th):first-child{text-align:left;position:sticky;left:0;z-index:1;box-shadow:1px 0 #d9e7df}
+.mk td span{display:block;padding:4px 7px;border-radius:5px;background:linear-gradient(to right,#d7f1e2 var(--bar),transparent var(--bar))}
+.mk td span.mk-best{background:#cdf4cf;color:#126141;font-weight:700}
+.mk td small,.mk-top small{display:block;margin-top:3px}
+.mk td button{display:block;text-align:left;white-space:normal;width:clamp(150px,19vw,320px);color:#126253;font-weight:600;background:none;border:0;padding:0;overflow-wrap:anywhere}
+.mk td button:hover{text-decoration:underline}
+.mk-top{margin-top:12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 18px}
+.mk-top button{display:grid;grid-template-columns:24px 72px 1fr auto;text-align:left;align-items:center;gap:10px;background:white;border:none;border-top:1px solid #e5ebe7;padding:11px 3px;font-size:13px}
+.mk-top button:hover{background:#eff9f4}
+.mk-top button>span:not(.mk-pic){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mk-pic{display:grid;place-items:center;background:color-mix(in srgb,var(--tint) 23%,white);height:49px;border-radius:8px;overflow:hidden;position:relative;text-transform:uppercase}
+.mk-pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.mk-pages{justify-content:flex-end;margin-top:12px}.mk-pages button:disabled{opacity:.5}
+.mk-empty{padding:30px 15px;text-align:center;color:#54736a}
+.mk-note{line-height:1.8}.mk-history{width:min(680px,95vw);max-height:86vh;overflow:auto;overflow-wrap:anywhere}
+@media(max-width:1150px){.mk-kpis{gap:8px}.mk-kpis article{padding:14px 9px 14px 15px}.mk-split{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}.mk-box{padding:15px}.mk-share{gap:10px}.mk-banner>div:last-child{text-align:left}}
+@media(max-width:850px){.mk-pair,.mk-split,.mk-top{grid-template-columns:minmax(0,1fr)}.mk-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.mk-tools label{flex:1 1 160px}.mk-tools select,.mk-tools input{width:100%}.mk-banner{padding:18px}.mk{gap:12px}}
+@media(max-width:680px){.sidebar{overflow-x:auto;gap:12px}.sidebar nav,.sidebar .brand{flex:none}.mk-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.mk-kpis article:first-child{grid-column:1/-1}.mk-kpis article>span{font-size:12px}.mk-top button{grid-template-columns:18px 47px 1fr auto;gap:6px}.mk-top .mk-pic{height:38px}.mk table{font-size:12px}.mk td,.mk th{padding:9px}.mk-tools label{flex-basis:120px}.mk-tools input,.mk-tools select{font-size:14px}.mk-trend svg{font-size:19px}.mk tr>td:first-child button{width:119px}.mk-tools{align-items:flex-end}}
+
+@media(max-width:580px){
+ .app,.main-shell,main{max-width:100%}
+ .sidebar nav button{font-size:11px;white-space:nowrap;padding:7px;display:flex;flex-direction:column;gap:3px}
+ .sidebar nav button span{font-size:16px}
+ .mk-tools label{flex:1 1 135px}
+ .mk-kpis article>span{overflow-wrap:anywhere}
+ .mk-banner>div:last-child{font-size:11px}
+ .mk-box h2{font-size:16px}
+ .mk-key{font-size:11px}
+}
