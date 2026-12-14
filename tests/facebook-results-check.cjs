@@ -1,0 +1,81 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const ctx={URL};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('public/facebook-results.js','utf8')+'\nthis.fb=FacebookResults;',ctx);
+const fb=ctx.fb;
+const header='ID โพสต์,ID เพจ,ชื่อเพจ,ชื่อ,เวลาที่เผยแพร่,ลิงก์ถาวร,เป็นโพสต์ที่แชร์หรือไม่,วันที่,ยอดดู,ผู้ชม,ความรู้สึก,ความคิดเห็น,การแชร์,การคลิกทั้งหมด,จำนวนวินาทีที่รับชม';
+const row='90071992547409931,123,ร้านตัวอย่าง,"ข้อความ, ""ไทย""\nบรรทัดสอง",11/30/2026 22:40,https://www.facebook.com/reel/42/,0,อายุการใช้งาน,100,80,9,0,2,3,43.7';
+const parse=s=>fb.parse('\uFEFF'+header+'\r\n'+s+'\r\n')[0];
+const r=parse(row);
+assert.equal(r.postId,'90071992547409931');
+assert.equal(r.date,'2026-11-30');
+assert.equal(r.title,'ข้อความ, "ไทย"\nบรรทัดสอง');
+assert.equal(r.metrics.seconds,43.7);
+assert.equal(r.metrics.comments,0);
+assert.throws(()=>parse(row+'\n'+row),/ซ้ำ/);
+assert.throws(()=>parse(row.replace('อายุการใช้งาน','2026-11-30')),/สะสม/);
+assert.throws(()=>parse(row.replace('100,80','-1,80')),/ตัวเลข/);
+assert.throws(()=>parse(row.replace('facebook.com','facebook.com.fake.test')),/ลิงก์/);
+assert.throws(()=>parse(row.replace('11/30','11/31')),/วันที่/);
+assert.equal(fb.canonical('https://facebook.com/story.php?id=12&story_fbid=77&ref=abc'),'/12/posts/77');
+assert.equal(fb.canonical('https://facebook.com/profile.php?id=45'),'');
+const t={id:'task',bu:0,channel:'Facebook',date:r.date,postUrl:'https://m.facebook.com/reel/42?ref=a',ads:{spent:65},organic:{views:10}};
+const day='2026-12-12';
+const plan=(list,record=r,pool=list)=>fb.match([record],list,pool,[{short:'ร้าน'}])[0];
+assert.equal(plan([t]).auto,true);
+assert.ok(plan([t],r,[]).blocked);
+assert.equal(plan([t],{...r,shared:true}).auto,false);
+assert.equal(plan([{...t,postUrl:'',caption:r.title}]).id,'');
+assert.equal(plan([t,{...t,id:'copy'}]).id,'');
+assert.ok(plan([{...t,channel:'TikTok'}]).blocked);
+assert.ok(fb.evaluate(plan([t]),'2026-11-29').stop);
+const saved={...t,postUrl:'',facebook:fb.update(t,r,day)};
+assert.equal(plan([saved]).auto,true);
+assert.ok(fb.evaluate(plan([saved]),day).stop);
+assert.ok(fb.evaluate(plan([saved]),'2026-12-11').stop);
+assert.ok(plan([saved],{...r,pageId:'567'}).blocked);
+const lower=parse(row.replace('100,80','0,'));
+assert.ok(fb.evaluate(plan([saved],lower),'2026-12-13').caution);
+const next={...saved,facebook:fb.update(saved,lower,'2026-12-13')};
+assert.equal(fb.latest(next).metrics.views,0);
+assert.equal(fb.latest(next).metrics.viewers,80);
+assert.equal(next.facebook.history.length,2);
+assert.equal(saved.facebook.history.length,1);
+assert.equal(fb.totals(fb.posts([next,next])).views,0);
+assert.equal(fb.totals(fb.posts([saved,saved])).views,100);
+assert.equal(next.ads.spent,65);
+assert.equal(next.organic.views,10);
+console.log('PASS Facebook CSV, opaque IDs, cautious matching, duplicate and stale imports, blanks, history and totals');
+
+// Run the real cloud adapter against an in-memory Supabase query, including a stale version.
+async function checkCloud(){
+ const row={id:t.id,version:4,unit_id:'u',payload:{...t,files:[{path:'u/image'}],extra:'preserve'}};
+ const state={tasks:[{...t,version:4}],URLSearchParams,location:{search:''},row};
+ const calls=[];
+ let stale=false;
+ const query={
+  from(table){assert.equal(table,'content_items');return this;},
+  update(change){this.payload=change.payload;return this;},
+  eq(k,v){calls.push([k,v]);return this;},
+  is(k,v){calls.push([k,v]);return this;},
+  select(){return this;},
+  async maybeSingle(){return {data:stale?null:{...row,version:5,payload:this.payload}};}
+ };
+ state.query=query;
+ vm.createContext(state);
+ const source=fs.readFileSync('public/cloud.js','utf8').replace('return {demo,boot,save,','member={active:true,user_id:"user"};rows=[row];client=query;return {demo,boot,save,');
+ vm.runInContext(source+'\nthis.cloud=KC;',state);
+ await state.cloud.saveFacebook(state.tasks[0],saved.facebook);
+ assert.deepEqual(calls,[['id','task'],['version',4],['deleted_at',null]]);
+ assert.equal(state.tasks[0].version,5);
+ assert.equal(query.payload.extra,'preserve');
+ assert.equal(query.payload.files[0].path,'u/image');
+ assert.equal(query.payload.organic.views,10);
+ stale=true;
+ await assert.rejects(state.cloud.saveFacebook(state.tasks[0],next.facebook),/แก้ไข/);
+ assert.equal(fb.latest(state.tasks[0]).metrics.views,100);
+ console.log('PASS cloud version conflict and attachment preservation');
+}
+checkCloud().catch(e=>{console.error(e);process.exitCode=1;});
