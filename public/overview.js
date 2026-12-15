@@ -182,14 +182,33 @@ const MarketingOverview=(()=>{
   <small>Facebook นำเข้าอาจรวม Ads แล้ว จึงไม่ควรบวกยอดระหว่างแหล่ง</small></details></section>`;
  }
  const columns=['views','clicks','replies','spent','cpr','orgViews','adViews','adReplies','engagement','viewers','reach','impressions','comments','shares','reactions','leads','seconds','average'];
- function picture(r){
-  const file=r.t.files?.find(f=>f.type?.startsWith('image/')&&(f.thumbUrl||f.url));
-  return `<span class="mk-pic" style="--tint:${colors[r.bu]}"><b>${esc(r.channel?.slice(0,2))}</b>${file?image(file.thumbUrl||file.url,r.t.title):''}</span>`;
- }
- function ranking(rows){
-  const k=state.rank,top=rows.filter(r=>num(r[k])).sort((a,b)=>k==='cpr'?a[k]-b[k]:b[k]-a[k]).slice(0,10);
-  return `<section class="mk-box"><header><h2>Top 10 คอนเทนต์</h2><select aria-label="จัดอันดับตาม" data-mk="rank">${choices(state.mode==='ads'?['views','replies','clicks','spent','impressions','comments','cpr']:selectable,k)}</select></header>
-  <div class="mk-top">${top.map((r,i)=>`<button data-post="${rows.indexOf(r)}"><b>${i+1}</b>${picture(r)}<span>${esc(r.t.title)}<small>${esc(BUS[r.bu].short)} · ${esc(r.channel)}</small></span><strong>${value(k,r[k])}</strong></button>`).join('')||'<p>ยังไม่มีข้อมูลสำหรับจัดอันดับนี้</p>'}</div></section>`;
+ function ranking(rows,range){
+  const k=state.rank,paid=state.mode==='ads';
+  const filters=[...new Set(rows.map(r=>r.bu))].sort((a,b)=>a-b);
+  if(!filters.some(id=>String(id)===state.rankBU))state.rankBU='all';
+  const entries=rows.map((r,index)=>({r,index})).filter(({r})=>num(r[k])&&(state.rankBU==='all'||String(r.bu)===state.rankBU))
+    .sort((a,b)=>k==='cpr'?a.r[k]-b.r[k]:b.r[k]-a.r[k]);
+  const top=entries.slice(0,10),max=Math.max(0,...top.map(({r})=>r[k]));
+  const cards=top.map(({r,index},i)=>{
+   const score=value(k,r[k]),title=esc(r.t.title||'ไม่มีชื่อโพสต์');
+   const badge=`<span class="kr-bu" data-unit-id="${r.bu}">${esc(BUS[r.bu].short)}</span>`;
+   const bar=`<span class="kr-bar" aria-hidden="true"><i style="--w:${max?Math.max(0,100*r[k]/max):0}%"></i></span>`;
+   const date=r.date?dateText(r.date):'';
+   const start=`<button type="button" data-post="${index}" data-num="${i+1}" title="${title} · ${esc(r.channel)} · ${date}"`;
+   if(i<3)return `${start} class="kr-card"><span class="kr-line"><span class="kr-rank"><span class="kr-medal" aria-hidden="true">${i+1}</span>อันดับ ${i+1}</span><span class="kr-meta">${badge} ${date} ↗</span></span>
+    <span class="kr-title">${title}</span><span class="kr-val"><b>${score}</b>${label[k]}</span>${bar}</button>`;
+   return `${start} class="kr-row"><span class="kr-num">${i+1}</span>${badge}<span class="kr-name">${title}</span>${bar}<span class="kr-score">${score}</span><span class="kr-arrow">›</span></button>`;
+  });
+  const channels=[...new Set(rows.map(r=>r.channel))];
+  return `<section class="mk-box kc-rank">
+   <header><div><div class="kr-over">KC MARKETING &nbsp; / &nbsp; ${channels.length===1?esc(String(channels[0]).toUpperCase()):'CONTENT'}</div>
+   <h2>Top 10 คอนเทนต์</h2><small>${esc(range)} · จัดอันดับจาก ${fmt(entries.length)} โพสต์</small></div>
+   <div class="kr-controls"><select data-mk="rankBU" aria-label="BU เฉพาะ Top 10">${options([['all',bu==='all'?'ทุก BU':'ทุก BU ในผลลัพธ์'],...filters.map(i=>[String(i),BUS[i].short])],state.rankBU)}</select>
+   <select aria-label="จัดอันดับตาม" data-mk="rank">${choices(paid?['views','replies','clicks','spent','impressions','comments','cpr']:selectable,k)}</select></div></header>
+   <div class="kr-podium">${cards.slice(0,3).join('')}</div>
+   <div class="kr-legend"><b>${top.length>3?'อันดับ 4–'+top.length+' · '+label[k]:top.length?'':'ยังไม่มีข้อมูลสำหรับจัดอันดับนี้'}</b>${top.length?'<small>กดที่โพสต์เพื่อดูรายละเอียด ↗</small>':''}</div>
+   ${cards.slice(3).join('')}
+   ${top.length?`<div class="kr-foot">${k==='cpr'?'เรียงจากต้นทุนต่ำไปสูง · ความยาวแถบเทียบกับต้นทุนสูงสุดในรายการ':'ความยาวแถบเทียบกับอันดับ 1'} · ตัวกรองในส่วนนี้ใช้เฉพาะ Top 10</div>`:''}</section>`;
  }
  function postRef(f){
   if(!f?.postId)return '';
@@ -457,14 +476,14 @@ const MarketingOverview=(()=>{
     <div><h2>${esc(range)}</h2><small>${esc(scope)} · ${esc(unit==='all'?'ทุกหน่วยย่อย':unit)} · ${modeName[state.mode]}</small></div>
     <button data-step="1" aria-label="ช่วงถัดไป" ${(state.from?iso(Date.parse(p.to)+p.span*day)>'2100-12-31':p.to>='2100-12-31')?'disabled':''}>›</button></div>
     <div class="mk-shortcuts" role="navigation" aria-label="ไปยังส่วนต่าง ๆ">${combined?'<button data-jump=".mk-work">งาน</button><button data-jump=".mk-ads">โฆษณา</button>':'<button data-zoom="all">กลับภาพรวม</button>'}
-    ${paid?'':'<button data-jump=".mk-content-head">ผลคอนเทนต์</button>'}${rows.length?'<button data-jump=".mk-top">Top 10</button><button data-jump=".mk-detail">รายโพสต์</button>':''}</div>
+    ${paid?'':'<button data-jump=".mk-content-head">ผลคอนเทนต์</button>'}${rows.length?'<button data-jump=".kc-rank">Top 10</button><button data-jump=".mk-detail">รายโพสต์</button>':''}</div>
     </div>
     <div class="mk-guide"><span>กดตัวเลขหรือกราฟเพื่อดูโพสต์</span><span>${paid?'ยอดสะสมตามช่วงยิง':'เทียบกับ '+dateText(p.prevStart)+' – '+dateText(p.prevEnd)}</span></div>
     ${combined?workBlock(model):''}
     ${combined||paid?adsBlock(model,p,dayNow,paid):''}
     ${paid?'':`<div class="mk-content-head"><h2>ผลคอนเทนต์${combined?'':' · '+modeName[mode]}</h2><span>ยอดสะสมตามวันเผยแพร่ · ${combined?'อาจรวม Ads อยู่แล้ว':'เฉพาะโพสต์ที่มีตัวเลข'}</span></div>${kpis(now,prior)}`}
     ${rows.length?`${paid?'':`<div class="mk-split">${trend(rows,prev,p)}${bars(groupBy(rows,'channel'),state.metric,label[state.metric]+' ตามช่องทาง')}</div>`}
-    ${groupPanels(rows)}${ranking(rows)}${details(rows,state.page,false)}`:
+    ${groupPanels(rows)}${ranking(rows,range)}${details(rows,state.page,false)}`:
     `<section class="mk-box mk-empty"><h2>ยังไม่มีผลลัพธ์ตามตัวกรองนี้</h2><p>${paid?'ตรวจวันที่เริ่มยิง วันที่สิ้นสุด และผลที่กรอกไว้':'กรอกผลในคอนเทนต์และงาน หรือนำเข้าไฟล์ที่ Performance'}</p>
     ${paid?'<button class="primary" data-open-ads>ตรวจช่วงยิงและกรอกผล</button>':'<button class="primary" data-performance>เปิด Performance ↗</button>'}</section>`}
     <details class="mk-note"><summary>วิธีอ่านและคำนวณตัวเลข</summary>นับเฉพาะโพสต์ที่มีตัวเลข · 0 คือผลจริง · — คือไม่มีข้อมูลหรือคำนวณไม่ได้ · ใช้วันเผยแพร่จริงก่อนวันตามแผน
@@ -801,3 +820,5 @@ const MarketingOverview=(()=>{
  }
  return {dashboard,usePeriod,unify,project,summary,period,between,render,performance,exportRows};
 })();
+
+
