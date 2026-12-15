@@ -528,10 +528,86 @@ const MarketingOverview=(()=>{
    });
   }
  }
+ let lineActive=false,lineEnd='',preferredBU=2;
+ const demoReports=[];
+ const shiftDay=(end,n)=>new Date(Date.parse(end+'T00:00:00Z')+86400000*n).toISOString().slice(0,10);
+ function linePanel(root){
+  const today=calendarToday(),cloud=typeof KC!=='undefined'&&!KC.demo;
+  const units=cloud?KC.units():[2,0,1].map(i=>({bu_id:i,id:'demo'+i,name:'ตัวอย่าง'}));
+  const allowed=[2,0,1].filter(i=>units.some(u=>u.bu_id===i)&&(bu==='all'||Number(bu)===i));
+  if(!allowed.length){root.innerHTML='<section class="mk-box">LINE OA มีเฉพาะบ้านโฮม โฮมมาร์ท และปิโตรเลียม · เลือก BU ที่มีสิทธิ์</section>';return;}
+  const labels=['ส่ง (ข้อความ)','เพิ่มเพื่อน','ทาร์เก็ตรีช','บล็อค','แอคทีฟแชท','ข้อความที่ได้รับ','ข้อความที่ส่ง'];
+  const reports=()=>cloud?KC.lineReports():demoReports;
+  let b=allowed.includes(preferredBU)?preferredBU:allowed[0];
+  const dates=()=>[...new Set(reports().filter(r=>r.bu===b).map(r=>r.end))].sort().reverse();
+  let end=lineEnd||dates()[0]||today;
+  function range(d){return dateText(shiftDay(d,-29))+' – '+dateText(d);}
+  function draw(message=''){
+   const rows=reports().filter(r=>r.bu===b),old=rows.find(r=>r.end===end);
+   const last=rows.find(r=>r.end===shiftDay(end,-30));
+   const choices=units.filter(u=>u.bu_id===b);
+   const unit=old?.unit||rows.find(r=>r.end===dates()[0])?.unit||(choices.length===1?choices[0].id:'');
+   const input=(k)=>{
+    const n=old?.metrics[k],p=last?.metrics[k];
+    return `<label style="display:grid;gap:5px;font-size:14px">${labels[k]}
+     <input type="number" min="0" step="1" max="9007199254740991" inputmode="numeric" data-metric="${k}" placeholder="—" value="${n??''}" style="min-width:0;width:100%;padding:10px;border:1px solid #c6dcd1;border-radius:10px;font:inherit;font-size:20px">
+     <small>รอบก่อน ${fmt(p)} ${num(p)&&num(n)?' · '+(n>p?'+':'')+fmt(n-p):''}</small></label>`;
+   };
+   root.innerHTML=`<div class="mk-banner"><div><small>LINE OFFICIAL ACCOUNT</small><h2>${BUS[b].short} · 30 วัน</h2><div>${range(end)} · ${old?'บันทึกแล้ว':'ยังไม่มีข้อมูล'}</div></div></div>
+    <div class="mk-tools"><label>ธุรกิจ<select data-biz>${allowed.map(i=>`<option value="${i}" ${b===i?'selected':''}>${BUS[i].name}</option>`).join('')}</select></label>
+    <label>วันสิ้นสุดรอบ<input type="date" required data-end value="${end}" max="${today}" min="2000-01-30"></label>
+    <label>รอบที่บันทึก<select data-period><option value="">เลือกดูย้อนหลัง</option>${dates().map(d=>`<option value="${d}">${range(d)}</option>`).join('')}</select></label>
+    <button type="button" class="secondary" data-next-period ${shiftDay(end,30)>today?'disabled':''}>รอบถัดไป +30 วัน</button></div>
+    <form class="mk-box" style="display:grid;gap:16px">
+     <div>กรอกยอดตามหน้า 30 วันของ LINE OA · เว้นว่างหากไม่มีข้อมูล · เทียบกับ ${range(shiftDay(end,-30))}</div>
+     ${[['ข้อความ',[0]],['เพื่อน',[1,2,3]],['แชท',[4,5,6]]].map(([name,keys])=>`<section><h3>${name}</h3><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px;max-width:${keys.length===1?'340px':'100%'}">${keys.map(input).join('')}</div></section>`).join('')}
+     <div class="mk-tools"><label>หน่วยงานที่มีสิทธิ์ดูและแก้ไขร่วมกับทีมกลาง<select required data-unit ${old?'disabled':''}><option value="">เลือกหน่วยงานจัดเก็บ</option>${choices.map(u=>`<option value="${esc(u.id)}" ${unit===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}</select></label>
+      <button class="primary" type="submit">${old?'อัปเดตรอบเดิม':'บันทึก 30 วัน'}</button><span role="status">${esc(message)}</span></div>
+     <small>เก็บแยกตาม BU และวันสิ้นสุดรอบ · รอบที่ทับกันจะแสดงแยกกันโดยไม่รวมยอด${cloud?'':' · โหมดทดลอง เก็บเฉพาะหน้านี้'}</small>
+    </form>`;
+   const q=s=>root.querySelector(s),date=q('[data-end]'),form=q('form');
+   let dirty=false;
+   form.oninput=()=>{dirty=true;q('[role=status]').textContent='ยังไม่ได้บันทึก';};
+   const change=(d,i=b)=>{
+    if(dirty&&!confirm('ออกจากรอบนี้โดยไม่บันทึก?')){date.value=end;q('[data-biz]').value=b;q('[data-period]').value='';return;}
+    preferredBU=b=i;lineEnd=end=d;draw();
+   };
+   q('[data-biz]').onchange=e=>change(end,Number(e.target.value));
+   date.onchange=()=>{if(date.checkValidity())change(date.value);else date.reportValidity();};
+   q('[data-period]').onchange=e=>{if(e.target.value)change(e.target.value);};
+   q('[data-next-period]').onclick=()=>change(shiftDay(end,30));
+   form.onsubmit=async e=>{
+    e.preventDefault();
+    if(!date.reportValidity()||date.value!==end||saving)return;
+    const metrics=[...form.querySelectorAll('[data-metric]')].map(el=>el.value===''?null:el.valueAsNumber);
+    const status=q('[role=status]'),unit=q('[data-unit]').value;
+    if(!metrics.some(num)){status.textContent='กรอกอย่างน้อยหนึ่งช่อง';return;}
+    saving=true;status.textContent='กำลังบันทึก…';
+    const controls=[...root.querySelectorAll('input,select,button')].filter(el=>!el.disabled);
+    controls.forEach(el=>el.disabled=true);
+    try{
+     if(cloud)await KC.saveLineReport(b,end,metrics,unit,old);
+     else if(old)old.metrics=metrics;
+     else demoReports.push({bu:b,end,metrics,unit});
+     lineEnd=end;preferredBU=b;draw('บันทึกแล้ว');
+    }catch(err){status.textContent=err.message;}
+    finally{saving=false;controls.forEach(el=>el.disabled=false);}
+   };
+  }
+  draw();
+ }
  function performance(data){
+  const viewRoot=$('#view');
+  viewRoot.innerHTML=`<div class="mk"><div class="mk-tools"><button type="button" data-fb-tab class="${lineActive?'secondary':'primary'}">Facebook</button><button type="button" data-line-tab class="${lineActive?'primary':'secondary'}">LINE OA · 30 วัน</button></div><div class="mk" data-channel-panel></div></div>`;
+  const root=viewRoot.querySelector('[data-channel-panel]');
+  viewRoot.querySelector('[data-line-tab]').onclick=()=>{if(!lineActive&&!saving){lineActive=true;performance(data);}};
+  viewRoot.querySelector('[data-fb-tab]').onclick=()=>{if(lineActive&&!saving){lineActive=false;performance(data);}};
+  if(lineActive)linePanel(root);else facebookPanel(data,root);
+ }
+ function facebookPanel(data,panelRoot){
   const rows=project(unify(data.filter(t=>t.facebook?.history?.length)),'file');
   const months=[...new Set(rows.map(r=>r.date.slice(0,7)))];
-  $('#view').innerHTML=`<div class="mk"><div class="mk-banner"><div><small>FACEBOOK PERFORMANCE</small><h2>ผลลัพธ์จากไฟล์นำเข้า</h2>
+  panelRoot.innerHTML=`<div class="mk"><div class="mk-banner"><div><small>FACEBOOK PERFORMANCE</small><h2>ผลลัพธ์จากไฟล์นำเข้า</h2>
    <div>CSV / Excel (.xlsx) · รายงานเนื้อหา Facebook ภาษาไทยแบบยอดสะสม · ไม่เกิน 5 MB</div></div>
    <button type="button" class="mk-import" data-import-fb>
     <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>

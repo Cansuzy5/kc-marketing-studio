@@ -182,6 +182,30 @@ const KC = (() => {
   for(const f of row.payload.files||[]){if(!f.path)continue;const result=await client.storage.from('kc-files').createSignedUrl(f.path,3600);const thumb=f.thumbPath?await client.storage.from('kc-files').createSignedUrl(f.thumbPath,3600):null;t.files.push({...f,url:result.data?.signedUrl||'',expiresAt:result.data?.signedUrl?Date.now()+3600000:0,thumbUrl:thumb?.data?.signedUrl||'',thumbExpiresAt:thumb?.data?.signedUrl?Date.now()+3600000:0});}
   return adDefaults(t);
  }
+ // Typed LINE OA reports share unit permissions and audit history, never hydrate as tasks.
+ const isOA=r=>r.payload?.recordType==='line-oa-30';
+ function lineReports(){
+  return rows.filter(r=>isOA(r)&&!r.deleted_at).map(r=>({
+   id:r.id,unit:r.unit_id,version:r.version,bu:units.find(u=>u.id===r.unit_id)?.bu_id,
+   end:r.payload.end,metrics:r.payload.metrics
+  }));
+ }
+ async function saveLineReport(b,end,metrics,unit,previous){
+  const owner=member?.user_id;
+  if(!owner||!member.active||![0,1,2].includes(b)||!units.some(u=>u.id===unit&&u.bu_id===b))throw Error('ตรวจสิทธิ์หน่วยงาน');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(end)||end>calendarToday()||metrics.length!==7||!metrics.some(Number.isInteger)||!metrics.every(n=>n===null||Number.isSafeInteger(n)&&n>=0))throw Error('ตรวจวันที่และยอด LINE OA');
+  const id='a82ce45d-3fb0-4a30-bc00-000'+b+end.replaceAll('-','');
+  const payload={recordType:'line-oa-30',title:'LINE OA · '+BUS[b].short+' · '+end,end,metrics,files:[]};
+  const request=client.from('content_items');
+  if(previous&&(previous.id!==id||previous.unit!==unit))throw Error('กรุณาโหลดข้อมูลใหม่');
+  const result=await (previous?request.update({payload}).eq('id',id).eq('unit_id',unit)
+    .eq('payload->>recordType','line-oa-30').eq('version',previous.version).is('deleted_at',null)
+    :request.insert({id,unit_id:unit,payload})).select().maybeSingle();
+  if(result.error?.code==='23505'||!result.error&&!result.data)throw Error('มีข้อมูลรอบนี้แล้วหรือมีผู้แก้ไข กรุณาโหลดใหม่และตรวจสิทธิ์หน่วยงาน');
+  const saved=check(result);
+  if(member?.user_id!==owner)throw Error('บัญชีเปลี่ยน กรุณาโหลดใหม่');
+  rows=[saved,...rows.filter(r=>r.id!==id)];
+ }
  async function load(){
   const owner=member?.user_id,all=new Map();
   for(let offset=0;;offset+=500){
@@ -191,7 +215,7 @@ const KC = (() => {
    for(const row of part)all.set(row.id,row);
    if(!paged||part.length<500)break;
   }
-  const next=[...all.values()],active=await Promise.all(next.filter(r=>!r.deleted_at).map(hydrate));
+  const next=[...all.values()],active=await Promise.all(next.filter(r=>!r.deleted_at&&!isOA(r)).map(hydrate));
   if(member?.user_id!==owner)throw Error('บัญชีเปลี่ยน กรุณาโหลดข้อมูลอีกครั้ง');
   rows=next;tasks=active;
  }
@@ -282,5 +306,5 @@ const KC = (() => {
 
  let refreshingFiles=null;
  async function refreshFiles(){if(demo||!member?.active||q('.app').hidden)return;if(refreshingFiles)return refreshingFiles;const uid=member.user_id;refreshingFiles=(async()=>{const all=[...tasks.flatMap(t=>t.files||[]),...(q('#editor').open?draftFiles:[])],refs=all.flatMap(f=>[{f,path:f.path,url:'url',expiry:'expiresAt'},{f,path:f.thumbPath,url:'thumbUrl',expiry:'thumbExpiresAt'}]).filter(r=>r.path),paths=[...new Set(refs.filter(r=>!r.f[r.url]||r.f[r.expiry]<Date.now()+300000).map(r=>r.path))];for(const path of paths){const r=await client.storage.from('kc-files').createSignedUrl(path,3600);if(member?.user_id!==uid)return;if(r.error||!r.data?.signedUrl)continue;for(const {f,url,expiry} of refs.filter(x=>x.path===path)){const old=f[url];f[url]=r.data.signedUrl;f[expiry]=Date.now()+3600000;if(old){document.querySelectorAll('img').forEach(img=>{if(img.getAttribute('src')===old){img.src=f[url];img.hidden=false;}});document.querySelectorAll('a').forEach(a=>{if(a.getAttribute('href')===old)a.href=f[url];});}}}})();try{await refreshingFiles;}finally{refreshingFiles=null;}}
- return {demo,boot,save,saveFacebook,insertFacebook,editor,canBackfillThumbnails,backfillThumbnails,scopeUnits,refreshFiles,reloadContent:async()=>{await load();render();},people:()=>people,api:()=>client,units:()=>units};
+ return {demo,boot,save,saveFacebook,insertFacebook,editor,canBackfillThumbnails,backfillThumbnails,scopeUnits,refreshFiles,reloadContent:async()=>{await load();render();},lineReports,saveLineReport,people:()=>people,api:()=>client,units:()=>units};
 })();
