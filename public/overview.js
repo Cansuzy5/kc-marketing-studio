@@ -206,7 +206,7 @@ const MarketingOverview=(()=>{
    <div class="kr-controls"><select data-mk="rankBU" aria-label="BU เฉพาะ Top 10">${options([['all',bu==='all'?'ทุก BU':'ทุก BU ในผลลัพธ์'],...filters.map(i=>[String(i),BUS[i].short])],state.rankBU)}</select>
    <select aria-label="จัดอันดับตาม" data-mk="rank">${choices(paid?['views','replies','clicks','spent','impressions','comments','cpr']:selectable,k)}</select></div></header>
    <div class="kr-podium">${cards.slice(0,3).join('')}</div>
-   <div class="kr-legend"><b>${top.length>3?'อันดับ 4–'+top.length+' · '+label[k]:top.length?'':'ยังไม่มีข้อมูลสำหรับจัดอันดับนี้'}</b>${top.length?'<small>กดที่โพสต์เพื่อดูรายละเอียด ↗</small>':''}</div>
+   <div class="kr-legend"><b>${top.length>3?'อันดับ 4'+(top.length>4?'–'+top.length:'')+' · '+label[k]:top.length?'':'ยังไม่มีข้อมูลสำหรับจัดอันดับนี้'}</b>${top.length?'<small>กดที่โพสต์เพื่อดูรายละเอียด ↗</small>':''}</div>
    ${cards.slice(3).join('')}
    ${top.length?`<div class="kr-foot">${k==='cpr'?'เรียงจากต้นทุนต่ำไปสูง · ความยาวแถบเทียบกับต้นทุนสูงสุดในรายการ':'ความยาวแถบเทียบกับอันดับ 1'} · ตัวกรองในส่วนนี้ใช้เฉพาะ Top 10</div>`:''}</section>`;
  }
