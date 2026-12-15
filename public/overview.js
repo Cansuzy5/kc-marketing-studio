@@ -528,6 +528,111 @@ const MarketingOverview=(()=>{
    });
   }
  }
+ // Local digit recognition for LINE's desktop 1 / 3 / 3 insight cards.
+ function readLineImage(canvas){
+  function components(c){
+   const w=c.width,h=c.height,rgba=c.getContext('2d').getImageData(0,0,w,h).data;
+   const mask=new Uint8Array(w*h),boxes=[];
+   for(let i=0;i<mask.length;i++){
+    const r=rgba[4*i],g=rgba[4*i+1],b=rgba[4*i+2];
+    if(g<158&&Math.max(r,g,b)-Math.min(r,g,b)<55&&rgba[4*i+3]>180)mask[i]=1;
+   }
+   const queue=[];
+   for(let i=0;i<mask.length;i++){
+    if(!mask[i])continue;
+    let x=w,y=h,right=0,bottom=0;
+    queue.push(i);mask[i]=0;
+    while(queue.length){
+     const p=queue.pop(),a=p%w,b=Math.floor(p/w);
+     x=Math.min(x,a);y=Math.min(y,b);right=Math.max(right,a);bottom=Math.max(bottom,b);
+     for(let j=p-w;j<=p+w;j+=w)for(let k=j-1;k<=j+1;k++){
+      if(mask[k]&&Math.abs(k%w-a)<=1){mask[k]=0;queue.push(k);}
+     }
+    }
+    const height=bottom-y+1,width=right-x+1;
+    if(height<7||height>96||width<height*.22||width>height*.96)continue;
+    boxes.push({x,y,h:height,w:width});
+   }
+   function shape(box){
+    const v=[];
+    for(let j=0;j<18;j++)for(let i=0;i<12;i++){
+     const a=box.x+Math.floor((i+.5)*box.w/12),b=box.y+Math.floor((j+.5)*box.h/18);
+     v.push(Math.max(0,Math.min(1,(230-rgba[(b*w+a)*4+1])/145)));
+    }
+    return v;
+   }
+   return {boxes,shape};
+  }
+  const data=components(canvas),boxes=data.boxes.sort((a,b)=>a.x-b.x);
+  const fail=()=>{throw Error('หาแผงตัวเลขไม่ครบ ลองใช้ภาพคมชัดที่เห็นทั้ง 7 การ์ดแบบ 3 คอลัมน์');};
+  if(boxes.length<7||boxes.length>6500)fail();
+  // Find three vertically aligned amounts, then verify the other four positions.
+  let best=null;
+  const near=(x,y,h,dx,dy)=>boxes.filter(b=>Math.abs(b.x-x)<=dx&&Math.abs(b.y-y)<=dy&&Math.abs(b.h-h)<=Math.max(1.5,h*.19));
+  for(const a of boxes){
+   const h=a.h;
+   if(a.y+24*h>canvas.height||a.x+21*h>canvas.width)continue;
+   for(const b of near(a.x,a.y+14.7*h,h*.95,h*.24,2.4*h)){
+    const step=b.y-a.y,c=near(a.x,b.y+step,h,h*.24,h*.33)[0];
+    if(!c)continue;
+    for(const d of near(a.x+step*1.5,b.y,h,step*.82,h*.24)){
+     const col=d.x-a.x;
+     if(col<10*h)continue;
+     const arr=[a,b,d,near(a.x+2*col,b.y,h,h*.36,h*.24)[0],c,
+      near(d.x,c.y,h,h*.24,h*.24)[0],near(a.x+2*col,c.y,h,h*.36,h*.24)[0]];
+     if(arr.some(v=>!v))continue;
+     const score=arr.reduce((s,v)=>s+Math.abs(v.h-h),0)+a.x*.01-Math.min(h,20);
+     if(!best||score<best.score)best={arr,score};
+    }
+   }
+  }
+  if(!best)fail();
+  const samples=[],tmp=document.createElement('canvas');tmp.width=64;tmp.height=64;
+  const ctx=tmp.getContext('2d',{willReadFrequently:true});
+  for(const font of ['Segoe UI','Arial','Roboto','Tahoma','system-ui']){
+   for(const size of [16,19,22,30])for(const weight of [600,700]){
+    ctx.font=weight+' '+size+'px '+(font==='system-ui'?font:'"'+font+'"');
+    for(let n=0;n<10;n++){
+     ctx.fillStyle='#fff';ctx.fillRect(0,0,64,64);ctx.fillStyle='#343b40';ctx.fillText(String(n),5,45);
+     const t=components(tmp),box=t.boxes[0];
+     if(box)samples.push({n,v:t.shape(box),ratio:box.w/box.h});
+    }
+   }
+  }
+  function digit(b){
+   const v=data.shape(b),scores=Array(10).fill(Infinity);
+   for(const s of samples){
+    let err=0;
+    for(let i=0;i<v.length;i++)err+=(s.v[i]-v[i])**2;
+    scores[s.n]=Math.min(scores[s.n],err/v.length+.3*(b.w/b.h-s.ratio)**2);
+   }
+   const n=scores.indexOf(Math.min(...scores));scores.sort((a,b)=>a-b);
+   return {n,ok:scores[0]<.16&&scores[1]-scores[0]>.008};
+  }
+  return best.arr.map(first=>{
+   const {x,y,h}=first;
+   const line=near(x+5*h,y,h,5*h+.01,h*.23).filter(b=>b.x>=x);
+   let end=x,value='',ok=true;
+   for(const b of line){
+    if(b.x-end>h*.98)break;
+    const d=digit(b);
+    value+=d.n;ok=ok&&d.ok;end=b.x+b.w;
+   }
+   // Reject partial reads when joined or clipped digits remain before/after the recognized run.
+   const strip=canvas.getContext('2d').getImageData(x-Math.ceil(h*1.3),y,Math.ceil(end-x+2.65*h),Math.ceil(h*.52));
+   let previous=0,following=0;
+   for(let i=0;i<strip.data.length;i+=4){
+    const pos=x-Math.ceil(h*1.3)+(i/4)%strip.width;
+    if(strip.data[i+3]>180&&strip.data[i+1]<145&&Math.abs(strip.data[i]-strip.data[i+2])<48){
+     if(pos<x-1)previous++;
+     if(pos>end)following++;
+    }
+   }
+   if(previous>h*.28||following>h*.28)ok=false;
+   return {value:ok&&/^([1-9]\d*|0)$/.test(value)?Number(value):null,x,y,h,w:Math.max(end-x,h*3)};
+  });
+ }
+ let linePaste=null;
  let lineActive=false,lineEnd='',preferredBU=2;
  const demoReports=[];
  const shiftDay=(end,n)=>new Date(Date.parse(end+'T00:00:00Z')+86400000*n).toISOString().slice(0,10);
@@ -559,14 +664,78 @@ const MarketingOverview=(()=>{
     <label>รอบที่บันทึก<select data-period><option value="">เลือกดูย้อนหลัง</option>${dates().map(d=>`<option value="${d}">${range(d)}</option>`).join('')}</select></label>
     <button type="button" class="secondary" data-next-period ${shiftDay(end,30)>today?'disabled':''}>รอบถัดไป +30 วัน</button></div>
     <form class="mk-box" style="display:grid;gap:16px">
+     <section style="background:#eef9f3;border:1px solid #cde8d8;border-radius:14px;padding:16px">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+       <input data-oa-file type="file" accept="image/png,image/jpeg,image/webp" hidden>
+       <button data-oa-pick type="button" class="primary">เลือกรูป LINE OA</button>
+       <span>หรือวางภาพด้วย Ctrl + V · PNG, JPG, WebP</span>
+      </div>
+      <p style="margin:10px 0 0">ใช้ภาพหน้า 30 วันที่เห็นครบ 7 การ์ดแบบ 3 คอลัมน์ · อ่านเฉพาะยอดหลักในเครื่อง ไม่จัดเก็บรูป</p>
+      <strong data-oa-note aria-live="polite"></strong>
+     </section>
      <div>กรอกยอดตามหน้า 30 วันของ LINE OA · เว้นว่างหากไม่มีข้อมูล · เทียบกับ ${range(shiftDay(end,-30))}</div>
      ${[['ข้อความ',[0]],['เพื่อน',[1,2,3]],['แชท',[4,5,6]]].map(([name,keys])=>`<section><h3>${name}</h3><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px;max-width:${keys.length===1?'340px':'100%'}">${keys.map(input).join('')}</div></section>`).join('')}
+     <div data-review hidden><label><input style="width:auto" type="checkbox"> ตรวจยอดจากภาพแล้ว · ${BUS[b].name} · ${range(end)}</label></div>
      <div class="mk-tools"><label>หน่วยงานที่มีสิทธิ์ดูและแก้ไขร่วมกับทีมกลาง<select required data-unit ${old?'disabled':''}><option value="">เลือกหน่วยงานจัดเก็บ</option>${choices.map(u=>`<option value="${esc(u.id)}" ${unit===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}</select></label>
       <button class="primary" type="submit">${old?'อัปเดตรอบเดิม':'บันทึก 30 วัน'}</button><span role="status">${esc(message)}</span></div>
      <small>เก็บแยกตาม BU และวันสิ้นสุดรอบ · รอบที่ทับกันจะแสดงแยกกันโดยไม่รวมยอด${cloud?'':' · โหมดทดลอง เก็บเฉพาะหน้านี้'}</small>
     </form>`;
    const q=s=>root.querySelector(s),date=q('[data-end]'),form=q('form');
    let dirty=false;
+   const picker=q('[data-oa-file]'),pick=q('[data-oa-pick]'),feedback=q('[data-oa-note]');
+   const fields=[...form.querySelectorAll('[data-metric]')],review=q('[data-review]');
+   let scanning=false;
+   async function scan(file){
+    if(scanning||saving||!file||!root.isConnected)return;
+    if(!/^image\/(png|jpeg|webp)$/i.test(file.type)||file.size>12*1024*1024){
+     feedback.textContent='ใช้ PNG, JPG หรือ WebP ไม่เกิน 12 MB';return;
+    }
+    let image;
+    scanning=true;pick.disabled=true;feedback.textContent='กำลังอ่านยอดทั้ง 7 ช่อง…';
+    try{
+     image=await createImageBitmap(file);
+     if(!form.isConnected)return;
+     const canvas=document.createElement('canvas');
+     const scale=Math.min(1,3000/image.width,3000/image.height);
+     canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);
+     const ctx=canvas.getContext('2d',{willReadFrequently:true});
+     ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+     ctx.drawImage(image,0,0,canvas.width,canvas.height);
+     const readings=readLineImage(canvas),count=readings.filter(d=>num(d.value)).length;
+     if(!count)throw Error('อ่านยอดไม่ชัด กรุณาใช้รูปต้นฉบับหรือกรอกเอง');
+     if(fields.some(f=>f.value!=='')&&!confirm('แทนยอดในแบบฟอร์มด้วยค่าจากภาพ? ช่องที่อ่านไม่ชัดจะคงค่าเดิมให้ตรวจสอบ ข้อมูลในระบบจะเปลี่ยนเมื่อกดบันทึก')){
+      feedback.textContent='คงยอดเดิมไว้';return;
+     }
+     readings.forEach(({value,x,y,h,w},i)=>{
+      const el=fields[i],preview=document.createElement('canvas');
+      const width=Math.min(11*h,Math.max(w+3*h,6*h));
+      preview.width=Math.round(width*34/h);preview.height=60;
+      preview.style.cssText='max-width:100%;height:auto;border-radius:6px;border:1px solid #dbe4de';
+      preview.getContext('2d').drawImage(canvas,x-.45*h,y-.36*h,width,h*1.76,0,0,preview.width,60);
+      const group=el.parentElement;
+      group.querySelector('canvas')?.remove();el.before(preview);
+      if(num(value))el.value=value;
+      el.style.borderColor=num(value)?'#489975':'#cf7408';
+      const info=group.querySelector('small');
+      if(!info.dataset.original)info.dataset.original=info.textContent;
+      info.textContent=num(value)?'ยอดจากภาพ · ตรวจเทียบก่อนบันทึก':'อ่านไม่ชัด · ตรวจหรือกรอกเอง';
+     });
+     dirty=true;review.hidden=false;review.querySelector('input').required=true;review.querySelector('input').checked=false;
+     feedback.textContent='อ่านได้ '+count+' / 7 ช่อง · ตรวจ BU และวันสิ้นสุดรอบก่อนบันทึก';
+     q('[role=status]').textContent='ยังไม่ได้บันทึก';
+    }catch(e){if(form.isConnected)feedback.textContent=e.name==='Error'?e.message:'เปิดรูปไม่ได้ ลองเปลี่ยนภาพหรือกรอกเอง';}
+    finally{image?.close();pick.disabled=false;scanning=false;}
+   }
+   pick.onclick=()=>picker.click();
+   picker.onchange=()=>{const f=picker.files[0];picker.value='';scan(f);};
+   if(linePaste)document.removeEventListener('paste',linePaste);
+   linePaste=e=>{
+    if(!form.isConnected||document.querySelector('dialog[open]')||e.defaultPrevented)return;
+    const f=Array.from(e.clipboardData?.files||[]).find(f=>f.type.startsWith('image/'));
+    if(f){e.preventDefault();scan(f);}
+   };
+   document.addEventListener('paste',linePaste);
+
    form.oninput=()=>{dirty=true;q('[role=status]').textContent='ยังไม่ได้บันทึก';};
    const change=(d,i=b)=>{
     if(dirty&&!confirm('ออกจากรอบนี้โดยไม่บันทึก?')){date.value=end;q('[data-biz]').value=b;q('[data-period]').value='';return;}
@@ -578,7 +747,7 @@ const MarketingOverview=(()=>{
    q('[data-next-period]').onclick=()=>change(shiftDay(end,30));
    form.onsubmit=async e=>{
     e.preventDefault();
-    if(!date.reportValidity()||date.value!==end||saving)return;
+    if(scanning||!date.reportValidity()||date.value!==end||saving)return;
     const metrics=[...form.querySelectorAll('[data-metric]')].map(el=>el.value===''?null:el.valueAsNumber);
     const status=q('[role=status]'),unit=q('[data-unit]').value;
     if(!metrics.some(num)){status.textContent='กรอกอย่างน้อยหนึ่งช่อง';return;}
@@ -597,6 +766,7 @@ const MarketingOverview=(()=>{
   draw();
  }
  function performance(data){
+  if(linePaste){document.removeEventListener('paste',linePaste);linePaste=null;}
   const viewRoot=$('#view');
   viewRoot.innerHTML=`<div class="mk"><div class="mk-tools"><button type="button" data-fb-tab class="${lineActive?'secondary':'primary'}">Facebook</button><button type="button" data-line-tab class="${lineActive?'primary':'secondary'}">LINE OA · 30 วัน</button></div><div class="mk" data-channel-panel></div></div>`;
   const root=viewRoot.querySelector('[data-channel-panel]');
