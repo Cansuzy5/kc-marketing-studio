@@ -156,6 +156,14 @@ async function checkOffPlan(){
  const scope={id:r.pageId,bu:0,units:['A','B'],defaultUnit:'A'};
  const p={r,creating:true,newTitle:fb.defaultTitle(r),unitOverride:'B'};
  const item=await fb.createTask(p,scope,day,[]);
+ const batch=(row,current)=>fb.batchRows([row],current,new Map([[r.pageId,scope]]),'2026-12-14')[0];
+ assert.equal(batch(r,[t]).creating,true);
+ assert.ok(batch(lower,[item]).skip);
+ assert.ok(batch({...r,url:r.url+'?ref=changed'},[item]).skip);
+ const more={...r,metrics:{...r.metrics,views:101,average:3}};
+ const timed={...item,facebook:fb.update(item,{...r,metrics:{...r.metrics,average:5}},day)};
+ assert.equal(batch(more,[timed]).skip,undefined);
+ assert.equal(batch(more,[timed]).id,item.id);
  assert.equal(item.title,'ข้อความ, "ไทย"');
  assert.equal(item.caption,r.title);
  assert.equal(item.unit,'B');
@@ -181,7 +189,7 @@ async function checkOffPlan(){
  assert.equal(updated.history.length,2);
  assert.equal(updated.history[1].metrics.views,145);
  await assert.rejects(fb.createTask(p,scope,day,[item]),/พบโพสต์/);
- await assert.rejects(fb.createTask(p,scope,day,[t]),/พบโพสต์/);
+ assert.equal((await fb.createTask(p,scope,day,[t])).id,item.id); // a URL in a plan is independent
  await assert.rejects(fb.createTask({...p,exact:true},scope,day,[]),/ตรวจ BU/);
  await assert.rejects(fb.createTask({...p,unitOverride:'C'},scope,day,[]),/หน่วยงาน/);
  await assert.rejects(fb.createTask(p,scope,'2026-11-25',[]),/วันโพสต์/);
