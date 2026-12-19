@@ -239,9 +239,11 @@ const FacebookResults=(()=>{
   if(!day||day<r.date)return {stop:'วันที่เก็บยอดอยู่ก่อนวันโพสต์'};
   if(old&&day<old.asOf)return {stop:'ไฟล์เก่ากว่าผลล่าสุด '+old.asOf};
   const entries=Object.entries(r.metrics);
-  if(old?.asOf===day&&entries.every(([k,n])=>old.metrics[k]===n))return {stop:'ยอดเท่าเดิม'};
-  const decrease=old&&entries.some(([k,n])=>n<old.metrics[k]);
-  const caution=decrease?'ยอดลดลง':old?.asOf===day?'ผลเปลี่ยนในวันเดียวกัน':r.shared&&!p.auto?'โพสต์แชร์ / ข้ามเพจ':!p.auto?'โปรดตรวจคู่โพสต์':'';
+  if(old&&entries.every(([k,n])=>old.metrics[k]===n))return {stop:'ยอดเท่าเดิม'};
+  // Average duration can legitimately fall as views rise.
+  const decrease=old&&entries.some(([k,n])=>k!=='average'&&Number.isFinite(n)&&n<old.metrics[k]);
+  if(decrease)return {stop:'พักรายการ · ยอดสะสมลดลงจาก '+old.asOf,caution:'ยอดลดลง'};
+  const caution=old?.asOf===day?'ผลเปลี่ยนในวันเดียวกัน':r.shared&&!p.auto?'โพสต์แชร์ / ข้ามเพจ':!p.auto?'โปรดตรวจคู่โพสต์':'';
   return {t,caution};
  }
  function update(t,r,day){
@@ -265,12 +267,8 @@ const FacebookResults=(()=>{
   return h.slice(0,8)+'-'+h.slice(8,12)+'-8'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);
  }
  function samePost(t,r){
-  if(t.facebook&&key(t.facebook)===key(r)||t.postCode===postCode(r))return true;
-  const url=canonical(r.url),numeric='/'+r.pageId+'/posts/'+r.postId;
-  return [t.postUrl,t.facebook?.url].some(u=>{
-   const path=canonical(u);
-   return !!path&&(path===url||path===numeric);
-  });
+  // Never use a plan URL as an import target. Preserve previously saved identities.
+  return t.facebook?key(t.facebook)===key(r):!!t.facebookImport?.unplanned&&t.postCode===postCode(r);
  }
  const canCreate=p=>!p.done&&!p.blocked&&!p.exact;
  const newUnit=(p,scope)=>p.unitOverride||scope?.defaultUnit||'';
@@ -364,7 +362,7 @@ const FacebookResults=(()=>{
   for(const r of input){
    const prior=seen.get(key(r)),path=canonical(r.url);
    if(prior){
-    if(JSON.stringify(prior.metrics)!==JSON.stringify(r.metrics)||canonical(prior.url)!==path||prior.date!==r.date)
+    if(JSON.stringify(prior.metrics)!==JSON.stringify(r.metrics)||prior.date!==r.date)
      throw Error('ไฟล์มียอดหรือข้อมูลต่างกันสำหรับโพสต์ '+r.postId+' · เลือกเฉพาะไฟล์ล่าสุดของเพจนี้');
     continue;
    }
@@ -396,13 +394,13 @@ const FacebookResults=(()=>{
     <label>เลือกได้หลายไฟล์ · CSV / XLSX ภาษาไทย ไม่เกิน 5 MB ต่อไฟล์<input type="file" multiple accept=".csv,.xlsx,text/csv"></label>
     <label>วันที่เก็บยอดร่วมกันทุกไฟล์<input type="date" required></label>
    </div>
-   <div class="fb-hint">ใช้ยอดสะสมล่าสุดต่อโพสต์ · ไม่มีผลต่อช่องโฆษณาที่เจ้าหน้าที่กรอกเอง</div>
+   <div class="fb-hint">เลือกวันที่เก็บยอดจริงของไฟล์ · แยกจากแผนและแอด · ข้ามยอดซ้ำและพักยอดสะสมที่ลดลง</div>
    <div class="fb-list" style="flex:1;min-height:0"></div>
    <div data-summary aria-live="polite"></div>
    <div class="dialog-foot"><span role="status" data-note></span><button class="primary" data-save disabled>ยืนยันนำเข้า</button></div>`;
   document.body.append(d);
   const q=s=>d.querySelector(s),file=q('[type=file]'),day=q('[type=date]'),note=q('[data-note]'),save=q('[data-save]'),list=q('.fb-list'),summary=q('[data-summary]');
-  let rows=[],selected=[],pages=new Map(),busy=false,token=0;
+  let skipped=0,rows=[],selected=[],pages=new Map(),busy=false,token=0;
   function lock(active){
    busy=active;
    d.querySelectorAll('input,button,select').forEach(el=>el.disabled=active||el.hasAttribute('data-fixed'));
@@ -425,6 +423,7 @@ const FacebookResults=(()=>{
    try{
     const plans=batchRows(rows,tasks,pages,day.value);
     const error=plans.find(p=>p.error);
+    skipped=plans.filter(p=>p.skip).length;
     selected=plans.filter(p=>!p.error&&!p.skip);
     for(const g of pages.values()){
      const items=plans.filter(p=>p.r.pageId===g.id);
@@ -435,7 +434,7 @@ const FacebookResults=(()=>{
      g.detail.innerHTML=problems.length?'<summary>ตรวจสอบ '+problems.length+' รายการ</summary>'+problems.map(p=>'<div>'+esc(p.r.postId+' · '+(p.error||p.skip))+'</div>').join(''):'';
      g.detail.hidden=!problems.length;
     }
-    summary.textContent=file.files.length+' ไฟล์ · '+pages.size+' เพจ · '+plans.length+' โพสต์'+(rows.length>plans.length?' · ตัดซ้ำ '+(rows.length-plans.length):'');
+    summary.textContent=(skipped?'ข้าม '+skipped+' รายการ · ดูเหตุผลใต้ชื่อเพจ · ':'')+file.files.length+' ไฟล์ · '+pages.size+' เพจ · '+plans.length+' โพสต์'+(rows.length>plans.length?' · ตัดซ้ำ '+(rows.length-plans.length):'');
     save.textContent='ยืนยันนำเข้า'+(selected.length?' '+selected.length+' โพสต์':'');
     note.textContent=error?error.r.page+' · '+error.error:!day.value||day.value>day.max?'ตรวจวันที่เก็บยอด':!selected.length?'ไม่มีรายการใหม่หรือยอดที่ต้องอัปเดต':'';
     save.disabled=busy||!!note.textContent;
@@ -533,7 +532,7 @@ const FacebookResults=(()=>{
      if(success)render();
      const total=selected.length,failed=selected[success]?.r;
      reset();file.value='';
-     summary.textContent='สำเร็จ '+success+' จาก '+total+' โพสต์ · ใหม่ '+created+' · อัปเดต '+(success-created);
+     summary.textContent='สำเร็จ '+success+' จาก '+total+' โพสต์ · ใหม่ '+created+' · อัปเดต '+(success-created)+' · ข้าม '+skipped;
      note.textContent=problem?'หยุดที่ '+failed?.page+' '+failed?.postId+' · '+problem+' · โหลดข้อมูลล่าสุดแล้วเลือกไฟล์เดิมอีกครั้ง':'ดูผลที่ Performance';
     }
    }

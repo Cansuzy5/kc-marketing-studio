@@ -9,7 +9,9 @@ const imported={...base,id:'file',facebookImport:{unplanned:true},facebook:{page
  {asOf:'2026-12-05',metrics:{views:50}},{asOf:'2026-12-07',metrics:{views:100,clicks:0,comments:3,shares:2,reactions:6}}
 ]}};
 const manual={...base,id:'manual',postUrl:url+'?ref=1',organic:{views:90,clicks:2},ads:{enabled:true,views:30,spent:120,replies:6,clicks:4,impressions:80}};
-const groups=unify([manual,imported,{...base,id:'blank',ads:{enabled:true,approved:200},organic:{views:null}},
+assert.equal(unify([manual,imported]).length,2); // unplanned imports cannot complete a plan by URL
+const linked={...imported,facebookImport:undefined}; // historical linked records still deduplicate
+const groups=unify([manual,linked,{...base,id:'blank',ads:{enabled:true,approved:200},organic:{views:null}},
  {...base,id:'zero',organic:{views:0}},{...base,id:'partial',ads:{enabled:true,spent:200}},
  {...base,id:'cancelled',status:5,organic:{views:999}},{...base,id:'removed',deleted_at:'now',organic:{views:999}}]);
 const rows=project(groups,'all','all',new Map([['manual',2]])),s=summary(rows);
@@ -78,3 +80,15 @@ assert.equal(report[3][5].toFixed(2),'564.35');assert.equal(report[3][6],null);
 assert.equal(report.find(row=>row[0]==='KCC')[5].toFixed(2),'399.33');
 assert.equal(ctx.output['โฆษณาตามช่วงยิง'].length,6);
 console.log('PASS Excel ad breakdown agrees with December totals and preserves unknown balance');
+
+assert.equal(m.ads.crossSpent.toFixed(2),'399.33');
+const manualPlan={...manual,status:1,organic:{views:90},ads:{enabled:false}};
+const split=dashboard([manualPlan,imported],dec,'2026-12-14');
+assert.equal(split.pending.length,1);
+assert.equal(split.published.length,1);
+const sources=vm.runInContext('MarketingOverview',ctx).sourceTotals(split.posts);
+assert.equal(sources.file,100);
+assert.equal(sources.manual,90);
+assert.equal(sources.ads,null);
+assert.equal(summary(split.posts).views,190);
+console.log('PASS standalone Facebook and plan totals, shared link, cross-period spend');
